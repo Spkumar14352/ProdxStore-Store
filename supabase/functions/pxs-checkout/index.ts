@@ -5,6 +5,12 @@
 //   RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET                      (payments)
 //   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET   (product files)
 //   RESEND_API_KEY                                            (order emails, optional)
+//   RAZORPAY_TEST_KEY_ID, RAZORPAY_TEST_KEY_SECRET            (TEST payments, optional)
+//   PXS_TEST_ACCESS_KEY                                       (who may start a TEST payment)
+// TEST payments: the checkout page sends mode "test" plus the test access key. They use the
+// Razorpay TEST keys, are stored with payment_env = 'test' (hidden from HQ, own invoice series)
+// and never count as live sales. Live behaviour is unchanged.
+// Files can also live in Supabase Storage (pxs_product_files, service role only).
 // Without the R2 secrets, or for products without a file_key, buyers keep going to the
 // product's thank_you_url exactly as before.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -12,6 +18,12 @@ import { AwsClient } from "npm:aws4fetch@1.0.20";
 
 const KEY_ID = Deno.env.get("RAZORPAY_KEY_ID") ?? "";
 const KEY_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET") ?? "";
+const TEST_KEY_ID = Deno.env.get("RAZORPAY_TEST_KEY_ID") ?? "";
+const TEST_KEY_SECRET = Deno.env.get("RAZORPAY_TEST_KEY_SECRET") ?? "";
+const TEST_ACCESS = Deno.env.get("PXS_TEST_ACCESS_KEY") ?? "";
+type Env = "live" | "test";
+const keysFor = (env: Env) => env === "test" ? { id: TEST_KEY_ID, secret: TEST_KEY_SECRET } : { id: KEY_ID, secret: KEY_SECRET };
+const TEST_READY = Boolean(TEST_KEY_ID.startsWith("rzp_test_") && TEST_KEY_SECRET && TEST_ACCESS.length >= 24);
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const R2 = {
   account: Deno.env.get("R2_ACCOUNT_ID") ?? "",
@@ -53,10 +65,11 @@ function safeEqual(a: string, b: string) {
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
 }
-async function rzp(path: string, init: RequestInit = {}) {
+async function rzp(path: string, init: RequestInit = {}, env: Env = "live") {
+  const k = keysFor(env);
   const res = await fetch(`https://api.razorpay.com/v1${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(`${KEY_ID}:${KEY_SECRET}`) },
+    headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(`${k.id}:${k.secret}`) },
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.description ?? "Razorpay error");
@@ -64,21 +77,25 @@ async function rzp(path: string, init: RequestInit = {}) {
 }
 
 async function startPayment(order: any, amount: number, kind: string, product: any) {
+  const env: Env = order.payment_env === "test" ? "test" : "live";
   const rOrder = await rzp("/orders", {
     method: "POST",
     body: JSON.stringify({
       amount, currency: "INR", receipt: `${order.order_no}-${kind}`.slice(0, 40),
-      notes: { source: "prodxstore", order_no: order.order_no, kind, product: order.product_name },
+      notes: {
+        source: "prodxstore", order_no: order.order_no, kind, product: order.product_name,
+        ...(product?.product_code ? { product_code: product.product_code } : {}), ...(env === "test" ? { env } : {}),
+      },
     }),
-  });
+  }, env);
   const { error } = await db.from("pxs_transactions").insert({
     order_id: order.id, product_id: order.product_id, product_name: order.product_name, kind,
     customer_name: order.customer_name, email: order.email, phone: order.phone,
-    amount_paise: amount, razorpay_order_id: rOrder.id, status: "created",
+    amount_paise: amount, razorpay_order_id: rOrder.id, status: "created", payment_env: env,
   });
   if (error) throw error;
   return {
-    key_id: KEY_ID, razorpay_order_id: rOrder.id, amount, currency: "INR",
+    key_id: keysFor(env).id, razorpay_order_id: rOrder.id, amount, currency: "INR", test_mode: env === "test",
     order_id: order.id, order_no: order.order_no, kind,
     product_name: order.product_name,
     prefill: { name: order.customer_name, email: order.email, contact: order.phone },
@@ -105,7 +122,28 @@ async function signedFileUrl(key: string) {
   return signed.url;
 }
 
-function deliveryEmail(o: any, link: string, expires: Date, maxDownloads: number, invoice: string | null) {
+/** Private product file: Supabase Storage (pxs_product_files) or R2 (pxs_products.file_key). */
+async function productFile(p: any): Promise<string | null> {
+  const { data: f } = await db.from("pxs_product_files").select("storage, bucket, object_path").eq("product_id", p.id).maybeSingle();
+  if (f?.storage === "supabase") return `supabase:${f.bucket}/${f.object_path}`;
+  return p.file_key ?? null;
+}
+const fileReady = (key: string | null) => Boolean(key && (key.startsWith("supabase:") || R2_READY));
+
+/** Short-lived (60 s) signed URL for a file key from pxs_claim_download. */
+async function signedDownloadUrl(key: string) {
+  if (!key.startsWith("supabase:")) return await signedFileUrl(key);
+  const rest = key.slice("supabase:".length);
+  const bucket = rest.slice(0, rest.indexOf("/")), path = rest.slice(rest.indexOf("/") + 1);
+  const { data, error } = await db.storage.from(bucket).createSignedUrl(path, 60, { download: path.split("/").pop() });
+  if (error || !data?.signedUrl) throw error ?? new Error("Could not sign the download");
+  return data.signedUrl;
+}
+
+const GUARANTEE = "Covered by our 7-day money-back guarantee.";
+
+function deliveryEmail(o: any, link: string, expires: Date, maxDownloads: number, invoice: string | null, note: string | null) {
+  const test = o.payment_env === "test";
   const until = expires.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
   const html = `<!doctype html><html><body style="margin:0;background:#161413;font-family:Arial,Helvetica,sans-serif;color:#f7f5f3">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#161413;padding:32px 12px"><tr><td align="center">
@@ -119,11 +157,12 @@ function deliveryEmail(o: any, link: string, expires: Date, maxDownloads: number
 <tr><td style="padding:2px 14px 2px 0;color:#a8a09a">Order</td><td>${esc(o.order_no)}</td></tr>
 ${invoice ? `<tr><td style="padding:2px 14px 2px 0;color:#a8a09a">Invoice</td><td>${esc(invoice)}</td></tr>` : ""}
 <tr><td style="padding:2px 14px 2px 0;color:#a8a09a">Amount paid</td><td>${rupees(o.paid_paise)}</td></tr></table></td></tr>
+${test ? `<tr><td style="padding:0 28px 16px"><p style="margin:0;color:#fbbf24;font-size:13px"><b>TEST ORDER</b>: paid with Razorpay test mode. No real money was charged.</p></td></tr>` : ""}
 <tr><td style="padding:0 28px 26px;border-top:1px solid #34302d"><p style="margin:16px 0 0;color:#a8a09a;font-size:13px;line-height:1.5">
-Covered by our 7-day money-back guarantee. Need help? Reply to this email or write to <a href="mailto:${SUPPORT}" style="color:#ff9a3d">${SUPPORT}</a> with your order number.</p></td></tr>
+${esc(note ?? GUARANTEE)} Need help? Reply to this email or write to <a href="mailto:${SUPPORT}" style="color:#ff9a3d">${SUPPORT}</a> with your order number.</p></td></tr>
 </table></td></tr></table></body></html>`;
-  const text = `Your download is ready\n\nHi ${o.customer_name}, thank you for buying ${o.product_name}.\n\nDownload: ${link}\n(Works until ${until}, up to ${maxDownloads} downloads. Please don't share it.)\n\nOrder: ${o.order_no}${invoice ? `\nInvoice: ${invoice}` : ""}\nAmount paid: ${rupees(o.paid_paise)}\n\n7-day money-back guarantee. Help: ${SUPPORT}`;
-  return { subject: `Your download: ${o.product_name} (Order ${o.order_no})`, html, text };
+  const text = `Your download is ready\n\nHi ${o.customer_name}, thank you for buying ${o.product_name}.\n\nDownload: ${link}\n(Works until ${until}, up to ${maxDownloads} downloads. Please don't share it.)\n\nOrder: ${o.order_no}${invoice ? `\nInvoice: ${invoice}` : ""}\nAmount paid: ${rupees(o.paid_paise)}${test ? "\n\nTEST ORDER: Razorpay test mode, no real money was charged." : ""}\n\n${note ?? GUARANTEE} Help: ${SUPPORT}`;
+  return { subject: `${test ? "[TEST ORDER] " : ""}Your download: ${o.product_name} (Order ${o.order_no})`, html, text };
 }
 
 /**
@@ -134,8 +173,8 @@ Covered by our 7-day money-back guarantee. Need help? Reply to this email or wri
 async function deliver(orderId: string, force = false) {
   const { data: o } = await db.from("pxs_orders").select("*").eq("id", orderId).maybeSingle();
   if (!o || o.status !== "paid") return null;
-  const { data: p } = await db.from("pxs_products").select("id, file_key, download_limit, download_days").eq("id", o.product_id).maybeSingle();
-  if (!p?.file_key || !R2_READY) return null;
+  const { data: p } = await db.from("pxs_products").select("id, file_key, download_limit, download_days, download_page, delivery_note").eq("id", o.product_id).maybeSingle();
+  if (!p || !fileReady(await productFile(p))) return null;
 
   const expires = new Date(Date.now() + (p.download_days || 7) * 86400_000);
   await db.from("pxs_downloads").upsert({
@@ -147,7 +186,7 @@ async function deliver(orderId: string, force = false) {
       .eq("order_id", o.id);
   }
   const { data: d } = await db.from("pxs_downloads").select("*").eq("order_id", o.id).single();
-  const link = `${PAY_ORIGIN}/d/${d.token}`;
+  const link = `${PAY_ORIGIN}${p.download_page || "/d/"}${d.token}`;
 
   // Send the email once (or again when forced). The conditional update stops the browser
   // verify call and the Razorpay webhook from both sending it.
@@ -161,7 +200,7 @@ async function deliver(orderId: string, force = false) {
     if (claimed) {
       const { data: tx } = await db.from("pxs_transactions").select("invoice_no").eq("order_id", o.id)
         .eq("status", "success").order("paid_at", { ascending: false }).limit(1).maybeSingle();
-      const mail = deliveryEmail(o, link, new Date(d.expires_at), d.max_downloads, tx?.invoice_no ?? null);
+      const mail = deliveryEmail(o, link, new Date(d.expires_at), d.max_downloads, tx?.invoice_no ?? null, p.delivery_note ?? null);
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
@@ -218,7 +257,12 @@ Deno.serve(async (req) => {
           expired: new Date(d.expires_at) < new Date(), paid: o?.status === "paid",
         });
       }
-      if (!R2_READY) return json({ error: "Downloads are temporarily unavailable. Please email " + SUPPORT }, 503);
+      if (!R2_READY) {
+        // R2 products need the R2 secrets; files in Supabase Storage don't.
+        const { data: dl } = await db.from("pxs_downloads").select("product_id").eq("token", token).maybeSingle();
+        const { data: prod } = dl ? await db.from("pxs_products").select("id, file_key").eq("id", dl.product_id).maybeSingle() : { data: null };
+        if (prod && !fileReady(await productFile(prod))) return json({ error: "Downloads are temporarily unavailable. Please email " + SUPPORT }, 503);
+      }
       const { data: rows, error } = await db.rpc("pxs_claim_download", { p_token: token });
       if (error) throw error;
       const r = rows?.[0];
@@ -232,7 +276,7 @@ Deno.serve(async (req) => {
       if (r?.result !== "ok") {
         return json({ error: `${msg[r?.result] ?? "Download failed."} Email ${SUPPORT}${r?.order_no ? ` with order ${r.order_no}` : ""} and we'll send a fresh link.` }, 410);
       }
-      return json({ url: await signedFileUrl(r.file_key) });
+      return json({ url: await signedDownloadUrl(r.file_key) });
     }
 
     // ---- Internal: Razorpay webhook asks us to deliver a paid order
@@ -252,27 +296,33 @@ Deno.serve(async (req) => {
       return json({ ok: true, delivery });
     }
 
-    if (!KEY_ID || !KEY_SECRET) return json({ error: "Payments are not configured yet" }, 503);
-
-    // 1) New purchase: full price or deposit
+    // 1) New purchase: full price or deposit (live), or a TEST purchase
     if (body.action === "create") {
+      const env: Env = body.mode === "test" ? "test" : "live";
+      if (env === "test") {
+        if (!TEST_READY) return json({ error: "Test payments are not configured" }, 503);
+        if (!safeEqual(clean(body.test_key, 128), TEST_ACCESS)) return json({ error: "Test checkout is not available" }, 403);
+      } else if (!KEY_ID || !KEY_SECRET) return json({ error: "Payments are not configured yet" }, 503);
       const slug = clean(body.slug, 80);
       const plan = body.plan === "deposit" ? "deposit" : "full";
       const name = clean(body.name, 80), email = clean(body.email, 120).toLowerCase(), phone = clean(body.phone, 20);
-      if (!name || !/^\S+@\S+\.\S+$/.test(email) || !/^\+?[0-9 ]{10,15}$/.test(phone))
-        return json({ error: "Please enter a valid name, email and phone number" }, 400);
-
       const { data: product } = await db.from("pxs_products").select("*")
         .eq("slug", slug).eq("is_active", true).maybeSingle();
       if (!product) return json({ error: "Product not found" }, 404);
+      const phoneOk = product.phone_required === false ? (!phone || /^\+?[0-9 ]{10,15}$/.test(phone)) : /^\+?[0-9 ]{10,15}$/.test(phone);
+      if (!name || !/^\S+@\S+\.\S+$/.test(email) || !phoneOk)
+        return json({ error: product.phone_required === false ? "Please enter a valid name and email" : "Please enter a valid name, email and phone number" }, 400);
+      if (env === "live" && product.sales_enabled === false) return json({ error: "This product is not on sale yet" }, 400);
       if (product.coming_soon) return json({ error: "This product is coming soon" }, 400);
       if (product.external_checkout_url || product.currency !== "INR")
         return json({ error: "This product is not sold through this checkout" }, 400);
       if (plan === "deposit" && !product.deposit_paise) return json({ error: "Part payment is not available for this product" }, 400);
 
       const { data: order, error } = await db.from("pxs_orders").insert({
-        product_id: product.id, product_name: product.name, customer_name: name, email, phone,
-        payment_plan: plan, total_paise: product.price_paise,
+        product_id: product.id, product_name: product.name, customer_name: name, email, phone: phone || null,
+        payment_plan: plan, total_paise: product.price_paise, payment_env: env,
+        // Test orders get their own numbers so the live PXS- order series isn't used up.
+        ...(env === "test" ? { order_no: `PXS-TEST-${Date.now().toString(36).toUpperCase()}${newToken().slice(0, 4).toUpperCase()}` } : {}),
       }).select().single();
       if (error) throw error;
       const amount = plan === "deposit" ? product.deposit_paise : product.price_paise;
@@ -291,6 +341,7 @@ Deno.serve(async (req) => {
 
     // 3) Pay the remaining balance of a deposit order
     if (body.action === "balance") {
+      if (!KEY_ID || !KEY_SECRET) return json({ error: "Payments are not configured yet" }, 503);
       if (!UUID.test(body.order_id ?? "")) return json({ error: "Invalid order" }, 400);
       const { data: order } = await db.from("pxs_orders").select("*").eq("id", body.order_id).maybeSingle();
       if (!order) return json({ error: "Order not found" }, 404);
@@ -303,11 +354,29 @@ Deno.serve(async (req) => {
     // 4) Verify the payment signature returned by Razorpay Checkout, then deliver
     if (body.action === "verify") {
       const oid = clean(body.razorpay_order_id, 40), pid = clean(body.razorpay_payment_id, 40), sig = clean(body.razorpay_signature, 128);
-      const expected = await hmacHex(KEY_SECRET, `${oid}|${pid}`);
-      if (!oid || !pid || !safeEqual(expected, sig)) return json({ error: "Payment could not be verified" }, 400);
+      // The transaction (created by us) decides which keys and amount apply, never the browser.
+      const { data: started } = await db.from("pxs_transactions").select("payment_env, amount_paise, product_id")
+        .eq("razorpay_order_id", oid).maybeSingle();
+      const env: Env = started?.payment_env === "test" ? "test" : "live";
+      const secret = keysFor(env).secret;
+      if (!oid || !pid || !started || !secret) return json({ error: "Payment could not be verified" }, 400);
+      const expected = await hmacHex(secret, `${oid}|${pid}`);
+      if (!safeEqual(expected, sig)) return json({ error: "Payment could not be verified" }, 400);
 
+      // Strict checks for TEST payments and products delivered as private files: the payment must
+      // belong to this order, match the amount and be captured. Other live products keep the
+      // original signature-based confirmation (the webhook records capture as before).
+      const { data: managedFile } = await db.from("pxs_product_files").select("product_id").eq("product_id", started.product_id).maybeSingle();
+      const strict = env === "test" || Boolean(managedFile);
       let pay: any = null;
-      try { pay = await rzp(`/payments/${pid}`); } catch { /* details are optional */ }
+      try { pay = await rzp(`/payments/${pid}`, {}, env); } catch { /* details are optional unless strict */ }
+      if (strict) {
+        if (!pay) return json({ error: "We couldn't confirm the payment yet. It will be confirmed automatically; check your email shortly." }, 502);
+        if (pay.order_id !== oid || pay.amount !== started.amount_paise || pay.currency !== "INR")
+          return json({ error: "Payment could not be verified" }, 400);
+        if (pay.status !== "captured")
+          return json({ ok: true, pending: true, message: "Payment received, waiting for confirmation. You'll get an email as soon as it's confirmed." });
+      }
       const { data: tx, error } = await db.from("pxs_transactions").update({
         status: "success", razorpay_payment_id: pid, method: pay?.method ?? null,
         fee_paise: pay?.fee ?? null, tax_paise: pay?.tax ?? null,
@@ -329,7 +398,7 @@ Deno.serve(async (req) => {
         ok: true, invoice_no: final?.invoice_no, order_no: order?.order_no, order_id: final?.order_id,
         order_status: order?.status, balance_paise: order ? Math.max(order.total_paise - order.paid_paise, 0) : 0,
         thank_you_url: order?.status === "paid" && !delivery ? product?.thank_you_url ?? null : null,
-        delivery, already_recorded: !tx,
+        delivery, already_recorded: !tx, test_mode: env === "test",
       });
     }
 
