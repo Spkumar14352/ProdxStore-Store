@@ -1,0 +1,39 @@
+PASS live Blueprint checkout refused while sales are disabled
+PASS test checkout without access key refused
+PASS test checkout with wrong access key refused
+PASS test order created at server price ₹499 with TEST key (browser price ignored)
+PASS Razorpay order made with TEST key and product code
+PASS test order number in its own series
+PASS order stored as test, ₹499, phone optional
+PASS invalid signature rejected
+PASS test order cannot be confirmed with the LIVE secret
+PASS authorized (not captured) payment stays pending
+PASS order not paid before capture
+PASS payment for a different amount rejected
+PASS payment belonging to another order rejected
+PASS captured test payment: order paid, test invoice
+PASS download link on the Blueprint download page, email sent
+PASS one [TEST ORDER] email, no money-back claim
+PASS duplicate test webhooks accepted
+PASS duplicate webhooks did not send a second email
+PASS one transaction for the payment
+PASS webhook with bad signature rejected
+PASS HQ (admin login) cannot see test orders
+PASS download page info
+PASS authorized download gives a short-lived signed URL for the Blueprint ZIP
+PASS unknown download token rejected
+PASS another product's token never reaches the Blueprint ZIP (R2 product behaves as before)
+PASS failed payment webhook accepted
+PASS failed payment recorded, order not paid
+PASS cancelled (never paid) order: no access
+PASS existing live product: unchanged live order with LIVE key
+webhook mismatch { env: "test", tx_env: "live", order: "order_L4" }
+PASS test-signed event cannot mark a live order paid
+PASS test payments outside checkout are not imported
+PASS existing product still requires phone
+PASS existing live product: verify unchanged (live invoice series)
+PASS live payments outside checkout still imported
+PASS refund webhook accepted
+PASS refunded order: download revoked
+
+36 passed, 0 failed

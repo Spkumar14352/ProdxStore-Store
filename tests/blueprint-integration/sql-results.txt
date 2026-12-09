@@ -1,0 +1,16 @@
+NOTICE:  PASS: existing order became live
+NOTICE:  PASS: existing invoice untouched
+NOTICE:  PASS: existing product keeps sales + phone
+NOTICE:  PASS: blueprint product row
+NOTICE:  PASS: blueprint private file row
+NOTICE:  PASS: test invoice series
+NOTICE:  PASS: live invoice sequence not used by test
+NOTICE:  PASS: test order marked paid by existing trigger
+NOTICE:  PASS: HQ admin sees live rows only
+NOTICE:  PASS: anon cannot read pxs_product_files
+NOTICE:  PASS: authenticated cannot read pxs_product_files
+NOTICE:  PASS: anon cannot call pxs_claim_download
+NOTICE:  PASS: blueprint token -> blueprint ZIP
+NOTICE:  PASS: other product token -> its own file only (R2 path unchanged)
+NOTICE:  PASS: unknown token rejected
+NOTICE:  PASS: refund revokes download

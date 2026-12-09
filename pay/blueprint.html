@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>The AI Business Automation Blueprint · ProdXStore Checkout</title>
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#151412" />
+<meta name="referrer" content="no-referrer" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&display=swap" rel="stylesheet" />
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<style>
+  /* ProdXStore checkout palette (matches pay.prodxstore.com) */
+  :root{
+    --bg:#151412; --card:#201E1B; --raised:#2a2724; --line:#36322e;
+    --text:#F5F5F4; --muted:#a8a29e; --soft:#d6d3d1; --accent:#FF800E; --accent-2:#ff9a3d; --accent-ink:#1a0f05;
+    --ok:#34d399; --err:#f87171; --warn:#fbbf24; --radius:14px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"DM Sans",system-ui,sans-serif;color:var(--text);min-height:100vh;line-height:1.5;
+    background:radial-gradient(1100px 520px at 85% -10%,rgba(255,128,14,.15) 0,transparent 60%),var(--bg)}
+  a{color:var(--accent-2)}
+  .wrap{max-width:1060px;margin:0 auto;padding:32px 20px 56px}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:36px;flex-wrap:wrap}
+  .logo{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--text);text-decoration:none}
+  .logo .mark{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-weight:800}
+  .logo b{color:var(--accent)}
+  .pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;color:var(--soft);background:rgba(32,30,27,.7)}
+  .pill.test{border-color:rgba(251,191,36,.5);color:var(--warn)}
+  .grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:48px;align-items:start}
+  .eyebrow{display:inline-block;border:1px solid rgba(255,128,14,.35);background:rgba(255,128,14,.1);color:var(--accent-2);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:500}
+  h1{font-size:clamp(30px,4.4vw,44px);line-height:1.08;letter-spacing:-.02em;margin:16px 0 8px;font-weight:800}
+  .sub{color:var(--soft);font-size:17px;max-width:520px}
+  .by{color:var(--muted);font-size:14px;margin-top:6px}
+  .showcase{display:flex;gap:22px;align-items:center;margin:28px 0 6px;flex-wrap:wrap}
+  .cover{width:168px;aspect-ratio:3/4;border-radius:10px;padding:16px 14px;display:flex;flex-direction:column;justify-content:space-between;
+    background:linear-gradient(160deg,#2b2622 0%,#171513 70%);border:1px solid var(--line);box-shadow:0 24px 50px rgba(0,0,0,.5),inset 4px 0 0 var(--accent)}
+  .cover small{font-size:9px;letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
+  .cover .ct{font-weight:800;font-size:17px;line-height:1.15}
+  .cover .ct em{color:var(--accent);font-style:normal}
+  .cover .bar{width:34px;height:3px;background:var(--accent);border-radius:2px;margin-bottom:8px}
+  .price{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .price .now{font-size:56px;font-weight:800;letter-spacing:-.03em;line-height:1}
+  .price .once{color:var(--muted);font-size:15px}
+  .feat{list-style:none;margin-top:26px;display:grid;gap:12px}
+  .feat li{display:flex;gap:12px;align-items:flex-start;font-size:16px;color:var(--soft)}
+  .feat li::before{content:"";flex:0 0 22px;height:22px;border-radius:50%;margin-top:1px;
+    background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a0f05' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5L20 7'/%3E%3C/svg%3E") center/13px no-repeat}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:28px 26px;box-shadow:0 30px 60px rgba(0,0,0,.35)}
+  .card h2{font-size:21px;margin-bottom:16px;font-weight:700}
+  label{display:block;font-size:14px;color:var(--soft);margin:14px 0 6px}
+  label .opt{color:var(--muted);font-weight:400}
+  input[type=text],input[type=email],input[type=tel]{width:100%;height:48px;border-radius:12px;border:1px solid var(--line);background:#171513;color:var(--text);padding:0 14px;font:inherit;font-size:16px}
+  input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .consent{display:flex;gap:10px;align-items:flex-start;margin:18px 0 4px;font-size:14px;color:var(--soft)}
+  .consent input{width:18px;height:18px;margin-top:2px;accent-color:var(--accent);flex:0 0 auto}
+  .pay{display:block;width:100%;margin-top:18px;height:54px;border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);font:inherit;font-size:17px;font-weight:700;cursor:pointer;text-align:center;line-height:54px;text-decoration:none}
+  .pay:hover{background:var(--accent-2)}
+  .pay[disabled]{opacity:.55;cursor:not-allowed}
+  .err{color:var(--err);font-size:14px;min-height:20px;margin-top:10px}
+  .trust{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;margin-top:14px;font-size:13px;color:var(--muted)}
+  .trust span::before{content:"✓ ";color:var(--accent)}
+  .note{color:var(--muted);font-size:13px;margin-top:12px}
+  .testbox{border:1px solid rgba(251,191,36,.45);background:rgba(251,191,36,.08);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+  .center{text-align:center;color:var(--soft);padding:80px 0}
+  .narrow{max-width:520px;margin:0 auto;text-align:center}
+  .big{font-size:42px}
+  .inv{font-family:ui-monospace,monospace;color:var(--accent-2)}
+  footer{margin-top:44px;text-align:center;color:var(--muted);font-size:13px}
+  footer a{color:var(--soft)}
+  @media (max-width: 860px){
+    .grid{grid-template-columns:1fr;gap:30px}
+    .wrap{padding:22px 16px 44px}
+    .price .now{font-size:48px}
+    .cover{width:132px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="logo" href="https://www.prodxstore.com/"><span class="mark">P</span><span>Prod<b>X</b>Store</span></a>
+    <span class="pill" id="modePill" hidden></span>
+  </header>
+  <main id="app"><div class="center">Loading…</div></main>
+  <footer>Payments are processed securely by Razorpay. Published by ProdX Digital.
+    <a href="https://blueprint.prodxstore.com/terms">Terms</a> · <a href="https://blueprint.prodxstore.com/refund">Refund policy</a> ·
+    Support: <a href="mailto:prodxstoresupport@gmail.com">prodxstoresupport@gmail.com</a></footer>
+</div>
+<script>
+const SUPABASE_URL = "https://xjqbhktzhhivbpgnqwgm.supabase.co";
+const SUPABASE_KEY = "sb_publishable_rTmxuh-mF0wnGzqOV2VEQA_3zYCZMc_";
+const API = SUPABASE_URL + "/functions/v1/pxs-checkout";
+const SLUG = "ai-business-automation-blueprint";
+const SITE = "https://blueprint.prodxstore.com";
+const SUPPORT = "prodxstoresupport@gmail.com";
+const $ = (s) => document.querySelector(s);
+const app = $("#app");
+const rupees = (p) => "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const longDate = (iso) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+
+// Owner test access: /checkout/ai-business-automation-blueprint#test=<PXS_TEST_ACCESS_KEY>
+// The fragment never reaches a server or logs; it is removed from the address bar at once.
+const testKey = (location.hash.match(/(?:^#|&)test=([^&]+)/) || [])[1] || "";
+if (testKey) history.replaceState(null, "", location.pathname);
+
+async function api(body) {
+  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Something went wrong");
+  return d;
+}
+function setPill(text, test) { const p = $("#modePill"); p.hidden = false; p.textContent = text; p.classList.toggle("test", !!test); }
+
+const path = location.pathname.split("/").filter(Boolean);
+if (path[0] === "blueprint" && path[1] === "d" && path[2]) loadDownload(path[2]);
+else loadCheckout();
+
+const BENEFITS = [
+  "87-page premium eBook (14 chapters)",
+  "50 AI prompts",
+  "20 automation workflows",
+  "10 AI agent configuration templates",
+  "Nine bonus resources, including six Excel workbooks",
+  "Private download link by email after payment",
+];
+
+async function loadCheckout() {
+  let p = null;
+  try {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/pxs_products?slug=eq.${SLUG}&select=name,tagline,price_paise,currency,sales_enabled,is_active`, { headers: { apikey: SUPABASE_KEY } });
+    [p] = await r.json();
+  } catch { /* shown below */ }
+  if (!p) { app.innerHTML = `<div class="center">This product is not available.</div>`; return; }
+  const open = p.sales_enabled || !!testKey;
+  if (testKey) setPill("TEST MODE · Razorpay sandbox", true);
+  else if (!p.sales_enabled) setPill("Not on sale yet");
+  app.innerHTML = `
+  <div class="grid">
+    <section>
+      <div class="eyebrow">Digital product · ProdX Digital · Edition 1.0</div>
+      <h1>${esc(p.name)}</h1>
+      <p class="sub">${esc(p.tagline || "")}</p>
+      <div class="showcase">
+        <div class="cover" role="img" aria-label="The AI Business Automation Blueprint, Edition 1.0">
+          <small>ProdX Digital</small>
+          <div><div class="bar"></div><div class="ct">The AI Business <em>Automation</em> Blueprint</div></div>
+          <small>Edition 1.0</small>
+        </div>
+        <div>
+          <div class="price"><span class="now">${rupees(p.price_paise)}</span></div>
+          <div class="price"><span class="once">One-time payment · INR</span></div>
+        </div>
+      </div>
+      <ul class="feat">${BENEFITS.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>
+    </section>
+    <aside class="card" aria-labelledby="buyTitle">
+      <h2 id="buyTitle">Complete your purchase</h2>
+      ${testKey ? `<div class="testbox" role="note"><b>Test mode.</b> Razorpay sandbox: no real money will be charged. Use a Razorpay test card or test UPI.</div>` : ""}
+      <form id="f" novalidate>
+        <label for="name">Full name</label><input id="name" type="text" autocomplete="name" required />
+        <label for="email">Email address <span class="opt">(your download link is sent here)</span></label><input id="email" type="email" autocomplete="email" required />
+        <label for="phone">Phone number <span class="opt">(optional)</span></label><input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="+91" />
+        <label class="consent"><input id="agree" type="checkbox" required />
+          <span>I agree to the <a href="${SITE}/terms" target="_blank" rel="noopener">Terms</a> and the <a href="${SITE}/refund" target="_blank" rel="noopener">Refund policy</a>.</span></label>
+        <button class="pay" id="payBtn" type="submit" ${open ? "" : "disabled"}>${open ? `Pay ${rupees(p.price_paise)} securely` : "Not on sale yet"}</button>
+        <div class="err" id="err" role="alert"></div>
+      </form>
+      ${open ? "" : `<p class="note">Checkout opens at launch. The product isn't on sale yet.</p>`}
+      <div class="trust"><span>UPI · Cards · Netbanking</span><span>Secured by Razorpay</span><span>Server-verified payment</span></div>
+    </aside>
+  </div>`;
+  if (!open) return;
+  $("#f").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = $("#err"); err.textContent = "";
+    const name = $("#name").value.trim(), email = $("#email").value.trim(), phone = $("#phone").value.trim();
+    if (!name || !/^\S+@\S+\.\S+$/.test(email)) { err.textContent = "Please enter your name and a valid email."; return; }
+    if (!$("#agree").checked) { err.textContent = "Please accept the Terms and Refund policy."; return; }
+    const btn = $("#payBtn"); const label = btn.textContent; btn.disabled = true; btn.textContent = "Opening payment…";
+    try {
+      // Only the product slug is sent: price, keys and file are decided by the server.
+      const s = await api({ action: "create", slug: SLUG, name, email, phone, ...(testKey ? { mode: "test", test_key: testKey } : {}) });
+      openRazorpay(s, () => { btn.disabled = false; btn.textContent = label; err.textContent = "Payment cancelled. You have not been charged."; });
+    } catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = label; }
+  });
+}
+
+function openRazorpay(s, onClose) {
+  const rzp = new Razorpay({
+    key: s.key_id, order_id: s.razorpay_order_id, amount: s.amount, currency: s.currency,
+    name: "ProdXStore", description: s.product_name, prefill: s.prefill,
+    theme: { color: "#FF800E" }, notes: { order_no: s.order_no },
+    modal: { ondismiss: onClose },
+    handler: async (resp) => {
+      app.innerHTML = `<div class="center">Confirming your payment…</div>`;
+      try { showDone(await api({ action: "verify", ...resp })); }
+      catch (e) {
+        app.innerHTML = `<div class="card narrow"><div class="big">⏳</div><h2>Payment received</h2>
+          <p>We're confirming it with the bank. If it is confirmed you'll get your download link by email. Questions? ${SUPPORT}</p>
+          <p class="note">Payment ID: <span class="inv">${esc(resp.razorpay_payment_id)}</span></p></div>`;
+      }
+    },
+  });
+  rzp.on("payment.failed", (r) => { const el = $("#err"); if (el) el.textContent = (r.error && r.error.description) || "Payment failed. You have not been charged; please try again."; });
+  rzp.open();
+}
+
+function showDone(r) {
+  const testLine = r.test_mode ? `<div class="testbox" role="note"><b>Test order.</b> Razorpay sandbox, no real money was charged.</div>` : "";
+  if (r.pending) {
+    app.innerHTML = `<div class="card narrow">${testLine}<div class="big">⏳</div><h2>Payment received</h2><p>${esc(r.message)}</p></div>`;
+    return;
+  }
+  const d = r.delivery;
+  if (d && d.download_url) {
+    app.innerHTML = `<div class="card narrow">${testLine}
+      <div class="big">✅</div><h2>Payment successful</h2>
+      <p>Order <b>${esc(r.order_no)}</b> · Invoice <span class="inv">${esc(r.invoice_no)}</span></p>
+      <a class="pay" href="${esc(d.download_url)}">Download your files</a>
+      <p class="note">${d.emailed ? `We've also emailed this link to <b>${esc(d.email)}</b>. ` : ""}It works until ${esc(longDate(d.expires_at))}, for up to ${esc(d.max_downloads)} downloads. Please keep it private.</p></div>`;
+    return;
+  }
+  app.innerHTML = `<div class="card narrow">${testLine}<div class="big">✅</div><h2>Payment successful</h2>
+    <p>Order <b>${esc(r.order_no)}</b>. Your download link is on its way by email. Questions? ${SUPPORT}</p></div>`;
+}
+
+async function loadDownload(token) {
+  document.title = "Your download · The AI Business Automation Blueprint";
+  try {
+    const i = await api({ action: "download_info", token });
+    const usable = i.paid && !i.expired && i.downloads_left > 0;
+    app.innerHTML = `<div class="card narrow">
+      <div class="big">${usable ? "📦" : "⏳"}</div>
+      <h2>${esc(i.product_name || "Your download")}</h2>
+      <p>Order <b>${esc(i.order_no)}</b></p>
+      ${usable ? `<button class="pay" id="dl">Download now</button>
+        <p class="note">${esc(i.downloads_left)} download${i.downloads_left === 1 ? "" : "s"} left · works until ${esc(longDate(i.expires_at))}. Please keep this link private.</p>`
+      : `<p class="note">${i.expired ? "This download link has expired." : !i.paid ? "This order isn't paid, or it was refunded." : "This link has reached its download limit."}
+         Email <a href="mailto:${SUPPORT}">${SUPPORT}</a> with your order number for help.</p>`}
+      <div class="err" id="err" role="alert"></div></div>`;
+    const btn = $("#dl");
+    if (btn) btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = "Preparing your download…"; $("#err").textContent = "";
+      try { const { url } = await api({ action: "download", token }); location.href = url; setTimeout(() => location.reload(), 4000); }
+      catch (e) { $("#err").textContent = e.message; btn.disabled = false; btn.textContent = "Download now"; }
+    };
+  } catch (e) { app.innerHTML = `<div class="center">${esc(e.message)}</div>`; }
+}
+</script>
+</body>
+</html>

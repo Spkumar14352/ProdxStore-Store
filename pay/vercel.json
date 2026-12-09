@@ -1,10 +1,13 @@
 {
   "rewrites": [
+    { "source": "/checkout/ai-business-automation-blueprint", "destination": "/blueprint.html" },
+    { "source": "/blueprint/d/:token", "destination": "/blueprint.html" },
     { "source": "/checkout/:slug", "destination": "/index.html" },
     { "source": "/order/:id", "destination": "/index.html" },
     { "source": "/d/:token", "destination": "/index.html" }
   ],
   "headers": [
-    { "source": "/d/(.*)", "headers": [{ "key": "Referrer-Policy", "value": "no-referrer" }, { "key": "X-Robots-Tag", "value": "noindex" }] }
+    { "source": "/d/(.*)", "headers": [{ "key": "Referrer-Policy", "value": "no-referrer" }, { "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/blueprint/d/(.*)", "headers": [{ "key": "Referrer-Policy", "value": "no-referrer" }, { "key": "X-Robots-Tag", "value": "noindex" }] }
   ]
 }
