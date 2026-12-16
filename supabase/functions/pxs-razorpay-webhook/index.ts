@@ -2,12 +2,15 @@
 // before the checkout page verifies the payment. Also records payments made outside
 // the checkout page (old payment links, etc.) so the dashboard shows everything.
 // When an order becomes fully paid it asks pxs-checkout to deliver it (download link + email).
-// Secret needed in Supabase: RAZORPAY_WEBHOOK_SECRET
+// Secret needed in Supabase: RAZORPAY_WEBHOOK_SECRET (live). Optional: RAZORPAY_TEST_WEBHOOK_SECRET
+// for the same URL added in Razorpay TEST mode. The secret that matches decides the environment:
+// a test event can only touch test transactions, and test payments are never imported.
 // Razorpay Dashboard > Webhooks: URL = https://<project>.supabase.co/functions/v1/pxs-razorpay-webhook
 // Events: payment.captured, payment.failed, refund.processed
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const WEBHOOK_SECRET = Deno.env.get("RAZORPAY_WEBHOOK_SECRET") ?? "";
+const TEST_WEBHOOK_SECRET = Deno.env.get("RAZORPAY_TEST_WEBHOOK_SECRET") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
@@ -51,11 +54,14 @@ async function deliverIfPaid(orderId: string | null) {
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
-  if (!WEBHOOK_SECRET) return new Response("Webhook secret not configured", { status: 503 });
+  if (!WEBHOOK_SECRET && !TEST_WEBHOOK_SECRET) return new Response("Webhook secret not configured", { status: 503 });
 
   const raw = await req.text();
   const sig = req.headers.get("x-razorpay-signature") ?? "";
-  if (!safeEqual(await hmacHex(WEBHOOK_SECRET, raw), sig)) return new Response("Bad signature", { status: 401 });
+  let env: "live" | "test";
+  if (WEBHOOK_SECRET && safeEqual(await hmacHex(WEBHOOK_SECRET, raw), sig)) env = "live";
+  else if (TEST_WEBHOOK_SECRET && safeEqual(await hmacHex(TEST_WEBHOOK_SECRET, raw), sig)) env = "test";
+  else return new Response("Bad signature", { status: 401 });
 
   const evt = JSON.parse(raw);
   const pay = evt?.payload?.payment?.entity;
@@ -69,7 +75,7 @@ Deno.serve(async (req) => {
 
       // Already recorded as success? Make sure it was delivered, then stop (idempotent).
       const { data: done } = await db.from("pxs_transactions").select("id, order_id").eq("razorpay_payment_id", pay.id)
-        .eq("status", "success").maybeSingle();
+        .eq("status", "success").eq("payment_env", env).maybeSingle();
       if (done) {
         await deliverIfPaid(done.order_id);
         return new Response("ok");
@@ -77,10 +83,13 @@ Deno.serve(async (req) => {
 
       // Payment started from our checkout page -> update that row
       const { data: tx } = pay.order_id
-        ? await db.from("pxs_transactions").select("id, status, order_id").eq("razorpay_order_id", pay.order_id).maybeSingle()
+        ? await db.from("pxs_transactions").select("id, status, order_id, amount_paise, payment_env").eq("razorpay_order_id", pay.order_id).maybeSingle()
         : { data: null };
 
-      if (tx) {
+      if (tx && (tx.payment_env !== env || (status === "success" && pay.amount !== tx.amount_paise))) {
+        // Wrong environment or amount: never mark it paid. Logged for review.
+        console.error("webhook mismatch", { env, tx_env: tx.payment_env, order: pay.order_id });
+      } else if (tx) {
         // Never downgrade a success to failed (UPI often fails once, then succeeds on retry)
         if (tx.status !== "success") {
           await db.from("pxs_transactions").update(
@@ -88,7 +97,7 @@ Deno.serve(async (req) => {
           ).eq("id", tx.id);
         }
         if (status === "success") await deliverIfPaid(tx.order_id);
-      } else if (status === "success" && !isCreatorFlowPayment(pay)) {
+      } else if (env === "live" && status === "success" && !isCreatorFlowPayment(pay)) {
         // Payment made outside the checkout page (old link etc.)
         await db.from("pxs_transactions").upsert({
           ...fields, status, kind: "imported",
@@ -104,7 +113,8 @@ Deno.serve(async (req) => {
     if (evt.event === "refund.processed") {
       const refund = evt?.payload?.refund?.entity;
       if (refund?.payment_id) {
-        await db.from("pxs_transactions").update({ status: "refunded" }).eq("razorpay_payment_id", refund.payment_id);
+        await db.from("pxs_transactions").update({ status: "refunded" }).eq("razorpay_payment_id", refund.payment_id)
+          .eq("payment_env", env);
       }
     }
   } catch (e) {
