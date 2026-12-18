@@ -24,6 +24,17 @@ const TEST_ACCESS = Deno.env.get("PXS_TEST_ACCESS_KEY") ?? "";
 type Env = "live" | "test";
 const keysFor = (env: Env) => env === "test" ? { id: TEST_KEY_ID, secret: TEST_KEY_SECRET } : { id: KEY_ID, secret: KEY_SECRET };
 const TEST_READY = Boolean(TEST_KEY_ID.startsWith("rzp_test_") && TEST_KEY_SECRET && TEST_ACCESS.length >= 24);
+/** Which TEST_READY condition holds. Booleans only; safe to log. */
+const testConfigCheck = () => ({
+  key_id_present: TEST_KEY_ID.length > 0,
+  key_id_starts_rzp_test: TEST_KEY_ID.startsWith("rzp_test_"),
+  key_id_starts_rzp_live: TEST_KEY_ID.startsWith("rzp_live_"),
+  key_id_has_outer_whitespace_or_quotes: TEST_KEY_ID !== TEST_KEY_ID.trim() || /^["']|["']$/.test(TEST_KEY_ID),
+  key_secret_present: TEST_KEY_SECRET.length > 0,
+  access_key_present: TEST_ACCESS.length > 0,
+  access_key_at_least_24: TEST_ACCESS.length >= 24,
+  test_ready: TEST_READY,
+});
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const R2 = {
   account: Deno.env.get("R2_ACCOUNT_ID") ?? "",
@@ -300,7 +311,11 @@ Deno.serve(async (req) => {
     if (body.action === "create") {
       const env: Env = body.mode === "test" ? "test" : "live";
       if (env === "test") {
-        if (!TEST_READY) return json({ error: "Test payments are not configured" }, 503);
+        if (!TEST_READY) {
+          // Sanitized diagnostics: booleans only, never the values or their lengths.
+          console.warn(JSON.stringify({ event: "pxs_test_config", ...testConfigCheck() }));
+          return json({ error: "Test payments are not configured" }, 503);
+        }
         if (!safeEqual(clean(body.test_key, 128), TEST_ACCESS)) return json({ error: "Test checkout is not available" }, 403);
       } else if (!KEY_ID || !KEY_SECRET) return json({ error: "Payments are not configured yet" }, 503);
       const slug = clean(body.slug, 80);
