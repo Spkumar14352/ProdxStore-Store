@@ -140,10 +140,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const retryDelaysMs = [500, 1500]; // up to 3 attempts in total
 
 /**
- * Sends one message. Retries only transient failures (network, 429, 5xx) and refreshes the
- * access token once on 401. Never throws and never returns secrets or message content.
- * Note: a retry after a timed-out request that Gmail did accept could duplicate a message;
- * retries are therefore limited to errors where Gmail reported it did not accept the request.
+ * Sends one message. Retries only transient failures (token-endpoint network errors, Gmail 429
+ * rate limits and 5xx) and refreshes the access token once on 401. Never throws and never
+ * returns secrets or message content. A send whose connection drops before any response is
+ * not retried: Gmail may already have accepted it, and a retry could duplicate the email.
  */
 export async function sendMail(m: Mail): Promise<SendResult> {
   const { configured, senderOk, cfg } = gmailConfig();
