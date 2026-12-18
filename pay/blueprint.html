@@ -86,7 +86,7 @@
   </header>
   <main id="app"><div class="center">Loading…</div></main>
   <footer>Payments are processed securely by Razorpay. Published by ProdX Digital.
-    <a href="https://blueprint.prodxstore.com/terms">Terms</a> · <a href="https://blueprint.prodxstore.com/refund">Refund policy</a> ·
+    <a href="https://ai-business-automation.prodxstore.com/terms">Terms</a> · <a href="https://ai-business-automation.prodxstore.com/refund-policy">Refund policy</a> ·
     Support: <a href="mailto:prodxstoresupport@gmail.com">prodxstoresupport@gmail.com</a></footer>
 </div>
 <script>
@@ -94,7 +94,7 @@ const SUPABASE_URL = "https://xjqbhktzhhivbpgnqwgm.supabase.co";
 const SUPABASE_KEY = "sb_publishable_rTmxuh-mF0wnGzqOV2VEQA_3zYCZMc_";
 const API = SUPABASE_URL + "/functions/v1/pxs-checkout";
 const SLUG = "ai-business-automation-blueprint";
-const SITE = "https://blueprint.prodxstore.com";
+const SITE = "https://ai-business-automation.prodxstore.com";
 const SUPPORT = "prodxstoresupport@gmail.com";
 const $ = (s) => document.querySelector(s);
 const app = $("#app");
@@ -124,7 +124,7 @@ const BENEFITS = [
   "50 AI prompts",
   "20 automation workflows",
   "10 AI agent configuration templates",
-  "Nine bonus resources, including six Excel workbooks",
+  "10 bonus resources, including six Excel workbooks and ten n8n starter workflow templates",
   "Private download link by email after payment",
 ];
 
@@ -165,7 +165,7 @@ async function loadCheckout() {
         <label for="email">Email address <span class="opt">(your download link is sent here)</span></label><input id="email" type="email" autocomplete="email" required />
         <label for="phone">Phone number <span class="opt">(optional)</span></label><input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="+91" />
         <label class="consent"><input id="agree" type="checkbox" required />
-          <span>I agree to the <a href="${SITE}/terms" target="_blank" rel="noopener">Terms</a> and the <a href="${SITE}/refund" target="_blank" rel="noopener">Refund policy</a>.</span></label>
+          <span>I agree to the <a href="${SITE}/terms" target="_blank" rel="noopener">Terms</a> and the <a href="${SITE}/refund-policy" target="_blank" rel="noopener">Refund policy</a>.</span></label>
         <button class="pay" id="payBtn" type="submit" ${open ? "" : "disabled"}>${open ? `Pay ${rupees(p.price_paise)} securely` : "Not on sale yet"}</button>
         <div class="err" id="err" role="alert"></div>
       </form>
