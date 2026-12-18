@@ -23,7 +23,7 @@ supabase functions deploy pxs-razorpay-webhook --project-ref xjqbhktzhhivbpgnqwg
 ## 3. Edge function secrets (Supabase → Edge Functions → Secrets)
 
 Keep the existing live secrets as they are (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`,
-`RAZORPAY_WEBHOOK_SECRET`, `RESEND_API_KEY`, R2). Add:
+`RAZORPAY_WEBHOOK_SECRET`, R2). Add:
 
 | Name | Value |
 |---|---|
@@ -32,7 +32,9 @@ Keep the existing live secrets as they are (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SEC
 | `RAZORPAY_TEST_WEBHOOK_SECRET` | the secret you type in step 4 |
 | `PXS_TEST_ACCESS_KEY` | 32+ random characters (`openssl rand -hex 24`). Only people with this can start a test payment. |
 
-`RESEND_API_KEY` must be set for the delivery email, and the sender domain `prodxstore.com` must be verified in Resend.
+Order emails are sent through Gmail from prodxstoresupport@gmail.com: add `GMAIL_CLIENT_ID`,
+`GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` as described in [docs/email/GMAIL-SETUP.md](../email/GMAIL-SETUP.md).
+`RESEND_API_KEY` is no longer used.
 
 ## 4. Razorpay webhooks (one URL, two modes)
 

@@ -13,6 +13,8 @@ PASS payment for a different amount rejected
 PASS payment belonging to another order rejected
 PASS captured test payment: order paid, test invoice
 PASS download link on the Blueprint download page, email sent
+PASS sent through Gmail from and replying to prodxstoresupport@gmail.com
+PASS existing template kept: download link in HTML and text, no old sender
 PASS one [TEST ORDER] email, no money-back claim
 PASS duplicate test webhooks accepted
 PASS duplicate webhooks did not send a second email
@@ -27,7 +29,6 @@ PASS failed payment webhook accepted
 PASS failed payment recorded, order not paid
 PASS cancelled (never paid) order: no access
 PASS existing live product: unchanged live order with LIVE key
-webhook mismatch { env: "test", tx_env: "live", order: "order_L4" }
 PASS test-signed event cannot mark a live order paid
 PASS test payments outside checkout are not imported
 PASS existing product still requires phone
@@ -35,5 +36,22 @@ PASS existing live product: verify unchanged (live invoice series)
 PASS live payments outside checkout still imported
 PASS refund webhook accepted
 PASS refunded order: download revoked
+PASS access token fetched once and reused (cached until near expiry)
+PASS Gmail 503 retried once, then one email sent
+PASS expired access token refreshed automatically, email sent
+PASS persistent 5xx: stops after 3 attempts
+PASS email failure does not affect the payment or the download link
+PASS failure recorded on the order (email_status failed, error code)
+PASS download still works after an email failure
+PASS webhook redelivery resends a failed email once, then never again
+PASS daily sending limit: no retry, recorded as failed
+PASS revoked refresh token: recorded as token_invalid_grant, order still paid
+PASS Gmail not configured: email_status not_configured, no other sender used
+PASS unapproved sender refused, nothing sent
+PASS CR/LF in the buyer's name cannot add recipients or headers
+PASS email_test refused without the test access key
+PASS email_test status: booleans only
+PASS email_test sends only to the support inbox (request 'to' ignored)
+PASS failure logs carry codes only: no secrets, tokens or customer addresses
 
-36 passed, 0 failed
+55 passed, 0 failed

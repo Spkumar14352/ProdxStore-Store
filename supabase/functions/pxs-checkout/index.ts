@@ -1,10 +1,10 @@
 // ProdXStore checkout API (public). Creates Razorpay orders, verifies payments and
-// delivers paid products (private R2 download link + order email).
+// delivers paid products (private download link + order email sent through Gmail).
 //
 // Secrets in Supabase (Edge Functions -> Secrets):
 //   RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET                      (payments)
 //   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET   (product files)
-//   RESEND_API_KEY                                            (order emails, optional)
+//   GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN (order emails via Gmail API, see _shared/gmail.ts)
 //   RAZORPAY_TEST_KEY_ID, RAZORPAY_TEST_KEY_SECRET            (TEST payments, optional)
 //   PXS_TEST_ACCESS_KEY                                       (who may start a TEST payment)
 // TEST payments: the checkout page sends mode "test" plus the test access key. They use the
@@ -15,6 +15,7 @@
 // product's thank_you_url exactly as before.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { AwsClient } from "npm:aws4fetch@1.0.20";
+import { APPROVED_SENDER, gmailConfig, gmailStatus, sendMail } from "../_shared/gmail.ts";
 
 const KEY_ID = Deno.env.get("RAZORPAY_KEY_ID") ?? "";
 const KEY_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET") ?? "";
@@ -43,10 +44,8 @@ const R2 = {
   bucket: Deno.env.get("R2_BUCKET") ?? "",
 };
 const R2_READY = Boolean(R2.account && R2.key && R2.secret && R2.bucket);
-const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const PAY_ORIGIN = "https://pay.prodxstore.com";
-const SUPPORT = "prodxstoresupport@gmail.com";
-const MAIL_FROM = "ProdXStore <orders@prodxstore.com>";
+const SUPPORT = APPROVED_SENDER; // customer emails come from, and replies go to, this address
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, SERVICE_KEY, { auth: { persistSession: false } });
 
@@ -199,11 +198,14 @@ async function deliver(orderId: string, force = false) {
   const { data: d } = await db.from("pxs_downloads").select("*").eq("order_id", o.id).single();
   const link = `${PAY_ORIGIN}${p.download_page || "/d/"}${d.token}`;
 
-  // Send the email once (or again when forced). The conditional update stops the browser
-  // verify call and the Razorpay webhook from both sending it.
+  // Send the email once (or again when forced). The conditional update ("claim") stops the
+  // browser verify call and the Razorpay webhook from both sending it. Email failures are
+  // recorded on the order and never undo the payment or the download link.
   let emailed = o.email_status === "sent";
-  if (!RESEND_KEY) {
-    if (!o.email_status) await db.from("pxs_orders").update({ email_status: "not_configured" }).eq("id", o.id);
+  const gmail = gmailConfig();
+  if (!gmail.configured || !gmail.senderOk) {
+    const status = gmail.configured ? "failed" : "not_configured";
+    if (!emailed) await db.from("pxs_orders").update({ email_status: status, email_error: gmail.configured ? "sender_not_approved" : null }).eq("id", o.id);
   } else if (force || !emailed) {
     const { data: claimed } = await db.from("pxs_orders").update({ email_status: "sending", email_error: null })
       .eq("id", o.id).or(force ? "id.not.is.null" : "email_status.is.null,email_status.in.(failed,not_configured)")
@@ -212,21 +214,14 @@ async function deliver(orderId: string, force = false) {
       const { data: tx } = await db.from("pxs_transactions").select("invoice_no").eq("order_id", o.id)
         .eq("status", "success").order("paid_at", { ascending: false }).limit(1).maybeSingle();
       const mail = deliveryEmail(o, link, new Date(d.expires_at), d.max_downloads, tx?.invoice_no ?? null, p.delivery_note ?? null);
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json",
-          ...(force ? {} : { "Idempotency-Key": `pxs-order-${o.id}` }),
-        },
-        body: JSON.stringify({ from: MAIL_FROM, to: [o.email], reply_to: SUPPORT, ...mail }),
-      });
-      if (res.ok) {
+      const sent = await sendMail({ to: o.email, ...mail, headers: { "X-PXS-Order": o.order_no } });
+      if (sent.ok) {
         emailed = true;
-        await db.from("pxs_orders").update({ email_status: "sent", email_sent_at: new Date().toISOString() }).eq("id", o.id);
+        await db.from("pxs_orders").update({ email_status: "sent", email_sent_at: new Date().toISOString(), email_error: null }).eq("id", o.id);
       } else {
-        const err = (await res.text()).slice(0, 300);
-        console.error("resend", err);
-        await db.from("pxs_orders").update({ email_status: "failed", email_error: err }).eq("id", o.id);
+        // Safe to log: an error code and attempt count only, no address, token or content.
+        console.error(JSON.stringify({ event: "pxs_email_failed", order: o.order_no, code: sent.code, attempts: sent.attempts }));
+        await db.from("pxs_orders").update({ email_status: "failed", email_error: `${sent.code}: ${sent.detail}`.slice(0, 300) }).eq("id", o.id);
       }
     }
   }
@@ -296,6 +291,24 @@ Deno.serve(async (req) => {
       if (!safeEqual(auth, SERVICE_KEY)) return json({ error: "Forbidden" }, 403);
       if (!UUID.test(body.order_id ?? "")) return json({ error: "Invalid order" }, 400);
       return json({ ok: true, delivery: await deliver(body.order_id) });
+    }
+
+    // ---- Owner check of the Gmail setup. Needs the test access key; the only possible
+    // recipient is the support inbox itself, so it can never email a customer.
+    if (body.action === "email_test") {
+      if (TEST_ACCESS.length < 24 || !safeEqual(clean(body.test_key, 128), TEST_ACCESS)) return json({ error: "Forbidden" }, 403);
+      const status = gmailStatus();
+      if (body.send !== true || !status.ready) return json({ ok: status.ready, status });
+      const when = new Date().toISOString();
+      const sent = await sendMail({
+        to: APPROVED_SENDER,
+        subject: `[TEST] ProdXStore email check ${when}`,
+        text: `This is a ProdXStore email check sent at ${when}.\nIf you can read this, order emails will be sent from ${APPROVED_SENDER}.`,
+        html: `<p>This is a ProdXStore email check sent at ${esc(when)}.</p><p>If you can read this, order emails will be sent from <b>${APPROVED_SENDER}</b>.</p>`,
+        headers: { "X-PXS-Order": "EMAIL-TEST" },
+      });
+      if (!sent.ok) console.error(JSON.stringify({ event: "pxs_email_test_failed", code: sent.code, attempts: sent.attempts }));
+      return json(sent.ok ? { ok: true, status, message_id: sent.id, attempts: sent.attempts } : { ok: false, status, code: sent.code, detail: sent.detail, attempts: sent.attempts }, sent.ok ? 200 : 502);
     }
 
     // ---- HQ: resend an order's download email (admins only)
