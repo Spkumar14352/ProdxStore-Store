@@ -1,7 +1,9 @@
 // Local integration test for pxs-checkout + pxs-razorpay-webhook.
 // Runs the real edge-function code against a local Postgres (with the live schema + migration)
-// through a minimal PostgREST stand-in. Razorpay, Supabase Storage and Resend are simulated.
-// Nothing here talks to the live Supabase project or Razorpay.
+// through a minimal PostgREST stand-in. Razorpay, Supabase Storage, Google OAuth and Gmail are simulated.
+// Nothing here talks to the live Supabase project, Razorpay or Google.
+// Run on a fresh database (fixed payment IDs): 00_baseline.sql, migrations/20261209_*.sql, 10_checks.sql,
+// then `deno run -A harness.ts`.
 import postgres from "npm:postgres@3.4.5";
 
 const SB = "http://sb.local";
@@ -14,7 +16,8 @@ const env: Record<string, string> = {
   RAZORPAY_TEST_KEY_ID: "rzp_test_LOCALFAKE", RAZORPAY_TEST_KEY_SECRET: "test-secret-local",
   PXS_TEST_ACCESS_KEY: "local-test-access-key-0123456789",
   RAZORPAY_WEBHOOK_SECRET: "live-webhook-local", RAZORPAY_TEST_WEBHOOK_SECRET: "test-webhook-local",
-  RESEND_API_KEY: "re_local",
+  GMAIL_CLIENT_ID: "local-client.apps.googleusercontent.com", GMAIL_CLIENT_SECRET: "GOCSPX-local-client-secret",
+  GMAIL_REFRESH_TOKEN: "1//local-refresh-token-xyz",
 };
 for (const [k, v] of Object.entries(env)) Deno.env.set(k, v);
 
@@ -106,9 +109,41 @@ async function rest(req: Request): Promise<Response> {
   return new Response("unsupported", { status: 500 });
 }
 
-// ---------------------------------------------------------------- Razorpay / Resend / Storage mocks
+// ---------------------------------------------------------------- Razorpay / Google / Storage mocks
 export const rz = { orders: new Map<string, any>(), payments: new Map<string, any>(), auth: [] as string[], failFetch: false };
 export const emails: any[] = [];
+// Gmail: queue HTTP statuses (or [status, reason]) to fail the next sends; tokenError makes the refresh fail.
+export const gm = { tokenCalls: 0, sendCalls: 0, failSends: [] as (number | [number, string])[], tokenError: "" as string, issued: [] as string[], expire: "" as string };
+const b64dec = (x: string) => new TextDecoder().decode(Uint8Array.from(atob(x.replace(/\s+/g, "")), (c) => c.charCodeAt(0)));
+const decWord = (v: string) => v.replace(/=\?UTF-8\?B\?([^?]+)\?=/g, (_, x) => b64dec(x));
+function parseMime(raw: string) {
+  const mime = b64dec(raw.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((raw.length + 3) % 4));
+  const [head] = mime.split("\r\n\r\n");
+  const h = (n: string) => decWord(head.match(new RegExp(`^${n}: (.*)$`, "mi"))?.[1] ?? "");
+  const part = (t: string) => b64dec(mime.split(`Content-Type: ${t}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n`)[1]?.split("\r\n--")[0] ?? "");
+  return { from: h("From"), replyTo: h("Reply-To"), to: h("To"), subject: h("Subject"), order: h("X-PXS-Order"), text: part("text/plain"), html: part("text/html"), mime };
+}
+async function google(req: Request) {
+  const u = new URL(req.url);
+  if (u.hostname === "oauth2.googleapis.com" && u.pathname === "/token") {
+    gm.tokenCalls++;
+    const f = new URLSearchParams(await req.text());
+    if (gm.tokenError) return Response.json({ error: gm.tokenError, error_description: "Token has been expired or revoked." }, { status: 400 });
+    if (f.get("grant_type") !== "refresh_token" || f.get("refresh_token") !== env.GMAIL_REFRESH_TOKEN || f.get("client_secret") !== env.GMAIL_CLIENT_SECRET) return Response.json({ error: "invalid_client" }, { status: 401 });
+    const t = `ya29.local-access-${gm.tokenCalls}`; gm.issued.push(t);
+    return Response.json({ access_token: t, expires_in: 3599, token_type: "Bearer", scope: "https://www.googleapis.com/auth/gmail.send" });
+  }
+  if (u.hostname === "gmail.googleapis.com" && u.pathname === "/gmail/v1/users/me/messages/send") {
+    gm.sendCalls++;
+    const auth = (req.headers.get("authorization") ?? "").replace("Bearer ", "");
+    if (!gm.issued.includes(auth) || auth === gm.expire) return Response.json({ error: { code: 401, status: "UNAUTHENTICATED", errors: [{ reason: "authError" }] } }, { status: 401 });
+    const f = gm.failSends.shift();
+    if (f) { const [st, reason] = Array.isArray(f) ? f : [f, "backendError"]; return Response.json({ error: { code: st, errors: [{ reason }] } }, { status: st }); }
+    const m = parseMime((await req.json()).raw); emails.push(m);
+    return Response.json({ id: "gm_" + emails.length, threadId: "t", labelIds: ["SENT"] });
+  }
+  return Response.json({ error: "unsupported" }, { status: 404 });
+}
 let seq = 0;
 async function razorpay(req: Request) {
   const u = new URL(req.url); rz.auth.push(req.headers.get("authorization") ?? "");
@@ -135,16 +170,23 @@ globalThis.fetch = async (input: any, init?: any) => {
   }
   if (u.origin === SB && u.pathname === "/functions/v1/pxs-checkout") return checkoutHandler(req);
   if (u.hostname === "api.razorpay.com") return razorpay(req);
-  if (u.hostname === "api.resend.com") { emails.push(await req.json()); return Response.json({ id: "em_" + emails.length }); }
+  if (u.hostname === "api.resend.com") throw new Error("Resend must not be called");
+  if (u.hostname === "oauth2.googleapis.com" || u.hostname === "gmail.googleapis.com") return google(req);
   return realFetch(input, init);
 };
 const realServe = Deno.serve;
 let capture: (h: any) => void = () => {};
 (Deno as any).serve = (h: any) => { capture(h); return { finished: Promise.resolve(), shutdown() {} }; };
-const FN = "/home/claude/spkumar14352/prodxstore-store/supabase/functions";
+const FN = new URL("../../supabase/functions", import.meta.url).pathname;
+// Capture error logs to prove no secret, token or customer address is ever logged.
+const logs: string[] = [];
+const realError = console.error;
+console.error = (...a: unknown[]) => { logs.push(a.map((x) => typeof x === "string" ? x : JSON.stringify(x)).join(" ")); };
 capture = (h) => (checkoutHandler = h); await import(`${FN}/pxs-checkout/index.ts`);
 capture = (h) => (webhookHandler = h); await import(`${FN}/pxs-razorpay-webhook/index.ts`);
 (Deno as any).serve = realServe;
+const gmailMod = await import(`${FN}/_shared/gmail.ts`);
+gmailMod.retryDelaysMs.splice(0, 2, 5, 5); // keep the retry pattern, shorten the waits
 
 // ---------------------------------------------------------------- helpers
 async function hmac(secret: string, msg: string) {
@@ -206,6 +248,8 @@ r = await call({ action: "verify", razorpay_order_id: ro1.id, razorpay_payment_i
 const v = r.body;
 check(r.status === 200 && v.order_status === "paid" && /^PXS-TEST-INV-/.test(v.invoice_no) && v.test_mode === true, "captured test payment: order paid, test invoice");
 check(v.delivery?.download_url?.startsWith("https://pay.prodxstore.com/blueprint/d/") && v.delivery.emailed === true, "download link on the Blueprint download page, email sent");
+check(emails.length === 1 && emails[0].from === "ProdXStore <prodxstoresupport@gmail.com>" && emails[0].replyTo === "prodxstoresupport@gmail.com" && emails[0].to === buyer.email && emails[0].order === s1.order_no, "sent through Gmail from and replying to prodxstoresupport@gmail.com");
+check(!/orders@prodxstore\.com/.test(emails[0].mime) && emails[0].html.includes(v.delivery.download_url) && emails[0].text.includes(v.delivery.download_url), "existing template kept: download link in HTML and text, no old sender");
 check(emails.length === 1 && emails[0].subject.startsWith("[TEST ORDER]") && !/money-back/i.test(emails[0].html + emails[0].text) && /refund policy/i.test(emails[0].text), "one [TEST ORDER] email, no money-back claim");
 // Duplicate webhooks
 const capEvt = { event: "payment.captured", payload: { payment: { entity: rz.payments.get("pay_T1") } } };
@@ -262,6 +306,89 @@ check(await hook({ event: "refund.processed", payload: { refund: { entity: { pay
 r = await call({ action: "download", token });
 check(r.status === 410 && /refunded/.test(r.body.error), "refunded order: download revoked");
 
+
+// ---------------------------------------------------------------- Gmail delivery: success and failure
+let gseq = 0;
+async function buyTest(email = buyer.email, name = buyer.name) {
+  const s = (await call({ action: "create", slug: BP, mode: "test", test_key: KEY, name, email })).body;
+  const ro = rz.orders.get(s.razorpay_order_id); const pid = `pay_G${++gseq}`; pay(pid, ro);
+  const r = await call({ action: "verify", razorpay_order_id: ro.id, razorpay_payment_id: pid, razorpay_signature: await hmac(env.RAZORPAY_TEST_KEY_SECRET, `${ro.id}|${pid}`) });
+  const [o] = await sql`select status, email_status, email_error from pxs_orders where id = ${s.order_id}`;
+  return { s, ro, pid, r, o };
+}
+check(gm.tokenCalls === 1, "access token fetched once and reused (cached until near expiry)");
+
+// Transient Gmail error (503) is retried and succeeds: one email, order paid
+let before = emails.length, calls = gm.sendCalls;
+gm.failSends.push(503);
+let b = await buyTest();
+check(b.r.body.order_status === "paid" && b.r.body.delivery.emailed === true && b.o.email_status === "sent" && emails.length === before + 1 && gm.sendCalls - calls === 2, "Gmail 503 retried once, then one email sent");
+
+// Expired access token (401) -> refreshed once and resent
+before = emails.length; const tokensBefore = gm.tokenCalls;
+gm.expire = gm.issued[gm.issued.length - 1];
+b = await buyTest();
+check(b.o.email_status === "sent" && emails.length === before + 1 && gm.tokenCalls === tokensBefore + 1, "expired access token refreshed automatically, email sent");
+gm.expire = "";
+
+// Gmail keeps failing (5xx): bounded retries, payment and download unaffected
+before = emails.length; calls = gm.sendCalls;
+gm.failSends.push(500, 502, 503, 503);
+b = await buyTest();
+check(gm.sendCalls - calls === 3 && emails.length === before, "persistent 5xx: stops after 3 attempts");
+check(b.r.status === 200 && b.r.body.order_status === "paid" && b.r.body.delivery?.download_url && b.r.body.delivery.emailed === false, "email failure does not affect the payment or the download link");
+check(b.o.email_status === "failed" && /^gmail_50\d/.test(b.o.email_error ?? ""), "failure recorded on the order (email_status failed, error code)");
+const failedTok = b.r.body.delivery.download_url.split("/").pop();
+check((await call({ action: "download", token: failedTok })).status === 200, "download still works after an email failure");
+gm.failSends.length = 0;
+// The duplicate webhook for that payment retries the failed email exactly once
+before = emails.length;
+const ev = { event: "payment.captured", payload: { payment: { entity: rz.payments.get(b.pid) } } };
+await hook(ev, env.RAZORPAY_TEST_WEBHOOK_SECRET); await hook(ev, env.RAZORPAY_TEST_WEBHOOK_SECRET);
+check(emails.length === before + 1 && (await sql`select email_status from pxs_orders where id = ${b.s.order_id}`)[0].email_status === "sent", "webhook redelivery resends a failed email once, then never again");
+
+// Daily sending limit: not retried
+calls = gm.sendCalls; gm.failSends.push([429, "dailyLimitExceeded"]);
+b = await buyTest();
+check(gm.sendCalls - calls === 1 && b.o.email_status === "failed" && /dailyLimitExceeded/.test(b.o.email_error ?? ""), "daily sending limit: no retry, recorded as failed");
+gm.failSends.length = 0;
+
+// Revoked or expired refresh token (invalid_grant): no send, recorded, payment fine
+gmailMod.resetTokenCache(); gm.tokenError = "invalid_grant"; calls = gm.sendCalls;
+b = await buyTest();
+check(gm.sendCalls === calls && b.o.status === "paid" && b.o.email_status === "failed" && /token_invalid_grant/.test(b.o.email_error ?? ""), "revoked refresh token: recorded as token_invalid_grant, order still paid");
+gm.tokenError = "";
+
+// Not configured: nothing is sent, nothing else used instead
+Deno.env.delete("GMAIL_REFRESH_TOKEN"); calls = gm.sendCalls;
+b = await buyTest();
+check(b.o.email_status === "not_configured" && gm.sendCalls === calls && b.r.body.delivery.emailed === false, "Gmail not configured: email_status not_configured, no other sender used");
+Deno.env.set("GMAIL_REFRESH_TOKEN", env.GMAIL_REFRESH_TOKEN);
+
+// A different sender is refused (no silent fallback)
+Deno.env.set("GMAIL_SENDER", "someone-else@gmail.com"); calls = gm.sendCalls;
+b = await buyTest();
+check(gm.sendCalls === calls && b.o.email_status === "failed" && /sender_not_approved/.test(b.o.email_error ?? ""), "unapproved sender refused, nothing sent");
+Deno.env.delete("GMAIL_SENDER");
+
+// Header injection in the buyer's details cannot add recipients or headers
+before = emails.length;
+b = await buyTest("evil@example.com", "Eve\r\nBcc: victim@example.com\r\nSubject: hi");
+check(b.o.email_status === "sent" && emails.length === before + 1 && emails[before].to === "evil@example.com" && !/^Bcc:/mi.test(emails[before].mime) && emails[before].subject.startsWith("[TEST ORDER]"), "CR/LF in the buyer's name cannot add recipients or headers");
+
+// Owner email check: key required, recipient fixed to the support inbox
+r = await call({ action: "email_test", test_key: "wrong-wrong-wrong-wrong-wrong" });
+check(r.status === 403, "email_test refused without the test access key");
+r = await call({ action: "email_test", test_key: KEY });
+check(r.status === 200 && r.body.status.ready === true && r.body.status.refresh_token_present === true && !JSON.stringify(r.body).includes(env.GMAIL_CLIENT_SECRET), "email_test status: booleans only");
+before = emails.length;
+r = await call({ action: "email_test", test_key: KEY, send: true, to: "customer@example.com" });
+check(r.status === 200 && r.body.ok === true && emails.length === before + 1 && emails[before].to === "prodxstoresupport@gmail.com" && emails[before].subject.startsWith("[TEST]"), "email_test sends only to the support inbox (request 'to' ignored)");
+
+// Nothing sensitive in the logs
+const logText = logs.join("\n");
+check(logs.some((l) => l.includes("pxs_email_failed")) && ![env.GMAIL_CLIENT_SECRET, env.GMAIL_REFRESH_TOKEN, "ya29.local", buyer.email, "evil@example.com"].some((x) => logText.includes(x)), "failure logs carry codes only: no secrets, tokens or customer addresses");
+console.error = realError;
 console.log(`\n${pass} passed, ${fail} failed`);
 await sql.end();
 Deno.exit(fail ? 1 : 0);
