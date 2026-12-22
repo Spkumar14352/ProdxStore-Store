@@ -232,7 +232,7 @@ on conflict (slug) do nothing;
 
 insert into public.pxs_product_files (product_id, storage, bucket, object_path)
 select id, 'supabase', 'pxd-products',
-       'business-communication-template-kit/v1.0/ProdX_Digital_Business_Communication_Template_Kit_v1.0.zip'
+       'business-communication-template-kit/V 1.0/ProdX_Digital_Business_Communication_Template_Kit_v1.0.zip'
   from public.pxs_products where slug = 'business-communication-template-kit'
 on conflict (product_id) do nothing;
 

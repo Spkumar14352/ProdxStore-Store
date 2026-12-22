@@ -390,7 +390,7 @@ check(r.status === 200 && r.body.ok === true && emails.length === before + 1 && 
 
 // ---------------------------------------------------------------- Order bump: Business Communication Template Kit
 const KIT = "business-communication-template-kit";
-const KIT_PATH = "business-communication-template-kit/v1.0/ProdX_Digital_Business_Communication_Template_Kit_v1.0.zip";
+const KIT_PATH = "business-communication-template-kit/V 1.0/ProdX_Digital_Business_Communication_Template_Kit_v1.0.zip";
 const BP_PATH = "ai-business-automation-blueprint/v1.0/ProdX_Digital_AI_Business_Automation_Blueprint_v1.0.zip";
 const T = { mode: "test", test_key: KEY };
 let bseq = 0;
@@ -471,7 +471,7 @@ const [tokBP, tokKit] = dl.downloads.map((x: any) => x.download_url.split("/").p
 r = await call({ action: "download", token: tokBP });
 check(r.status === 200 && r.body.url.includes(BP_PATH), "Blueprint link -> Blueprint ZIP");
 r = await call({ action: "download", token: tokKit });
-check(r.status === 200 && r.body.url.includes(KIT_PATH) && !r.body.url.includes("ai-business-automation-blueprint"), "Kit link -> Kit ZIP only");
+check(r.status === 200 && decodeURIComponent(r.body.url).includes(KIT_PATH) && !r.body.url.includes("ai-business-automation-blueprint"), "Kit link -> Kit ZIP only");
 r = await call({ action: "download_info", token: tokKit });
 check(r.body.product_name === "Business Communication Template Kit" && r.body.paid === true && r.body.downloads_left === 4, "Kit download page names the Kit");
 // Duplicate callbacks / webhooks: no new links, no second email

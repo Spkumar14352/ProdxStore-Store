@@ -60,7 +60,7 @@ Every refund is recorded once, by its Razorpay refund ID, so webhook retries are
 ## Owner: upload the Kit ZIP
 
 1. Open Supabase → project `xjqbhktzhhivbpgnqwgm` → Storage → bucket `pxd-products`. It is private, the same bucket as the Blueprint ZIP.
-2. Create the folder `business-communication-template-kit`, and inside it the folder `v1.0`.
+2. Create the folder `business-communication-template-kit`, and inside it the folder `V 1.0` (the folder name used on 22 Dec 2026; the file mapping points there).
 3. Upload `ProdX_Digital_Business_Communication_Template_Kit_v1.0.zip` without renaming it.
 4. Check: size 182623 bytes, SHA-256 `1b29fd70bf4b9a7b2403150036f7b0c85420ac12aadafaa34e061052a30ee091`.
 
