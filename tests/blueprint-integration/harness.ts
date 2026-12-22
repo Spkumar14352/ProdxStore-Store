@@ -168,7 +168,7 @@ globalThis.fetch = async (input: any, init?: any) => {
   const u = new URL(req.url);
   if (u.origin === SB && u.pathname.startsWith("/rest/v1/")) return rest(req);
   if (u.origin === SB && u.pathname.startsWith("/storage/v1/object/sign/")) {
-    const p = u.pathname.replace("/storage/v1/object/sign/", "");
+    const p = decodeURIComponent(u.pathname.replace("/storage/v1/object/sign/", "")); // Supabase returns the raw object name; storage-js encodeURI()s it once
     return Response.json({ signedURL: `/object/sign/${p}?token=signed-local` });
   }
   if (u.origin === SB && u.pathname === "/functions/v1/pxs-checkout") return checkoutHandler(req);

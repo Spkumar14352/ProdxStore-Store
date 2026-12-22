@@ -78,7 +78,7 @@ PASS paid: two labelled links (Blueprint, then Kit)
 PASS separate private links on the download page
 PASS one email with both labelled links and ₹698 paid
 PASS Blueprint link -> Blueprint ZIP
-FAIL Kit link -> Kit ZIP only
+PASS Kit link -> Kit ZIP only
 PASS Kit download page names the Kit
 PASS duplicate webhooks and repeated verify: same 2 links, one email
 PASS base only: ₹499, no add-on items (old path)
@@ -101,4 +101,4 @@ PASS HQ (admin) sees no TEST order items
 PASS anon cannot call the quote or refund functions
 PASS failure logs carry codes only: no secrets, tokens or customer addresses
 
-101 passed, 1 failed
+102 passed, 0 failed
