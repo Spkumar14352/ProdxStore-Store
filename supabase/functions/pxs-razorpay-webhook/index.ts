@@ -113,8 +113,25 @@ Deno.serve(async (req) => {
     if (evt.event === "refund.processed") {
       const refund = evt?.payload?.refund?.entity;
       if (refund?.payment_id) {
-        await db.from("pxs_transactions").update({ status: "refunded" }).eq("razorpay_payment_id", refund.payment_id)
-          .eq("payment_env", env);
+        // Orders with add-ons: per-item refund rules (pxs_apply_item_refund, idempotent per refund id).
+        // A refund equal to one add-on's price removes only that add-on; a full refund removes everything;
+        // any other partial amount is recorded for manual review and removes nothing.
+        const { data: tx } = await db.from("pxs_transactions").select("order_id").eq("razorpay_payment_id", refund.payment_id)
+          .eq("payment_env", env).maybeSingle();
+        const { data: bump } = tx?.order_id
+          ? await db.from("pxs_order_items").select("id").eq("order_id", tx.order_id).eq("kind", "bump").limit(1).maybeSingle()
+          : { data: null };
+        if (bump && refund.id && Number.isInteger(refund.amount)) {
+          const { data: outcome, error } = await db.rpc("pxs_apply_item_refund", {
+            p_refund_id: refund.id, p_payment_id: refund.payment_id, p_amount: refund.amount, p_env: env,
+          });
+          if (error) throw error;
+          if (outcome === "review") console.error(JSON.stringify({ event: "pxs_refund_review", refund: refund.id }));
+        } else {
+          // Every other order: unchanged (any refund marks the payment refunded).
+          await db.from("pxs_transactions").update({ status: "refunded" }).eq("razorpay_payment_id", refund.payment_id)
+            .eq("payment_env", env);
+        }
       }
     }
   } catch (e) {

@@ -48,3 +48,6 @@ insert into pxs_products (id, slug, name, price_paise, file_key) values ('111111
 insert into pxs_orders (id, product_id, product_name, email, total_paise) values ('22222222-2222-2222-2222-222222222222','11111111-1111-1111-1111-111111111111','Mega AI Prompt Vault','a@example.com',39900);
 insert into pxs_transactions (order_id, product_id, amount_paise, razorpay_order_id, razorpay_payment_id, status) values ('22222222-2222-2222-2222-222222222222','11111111-1111-1111-1111-111111111111',39900,'order_LIVE1','pay_LIVE1','success');
 insert into pxs_downloads (order_id, product_id, token, expires_at) values ('22222222-2222-2222-2222-222222222222','11111111-1111-1111-1111-111111111111','vaulttoken', now() + interval '7 days');
+-- Supabase Storage stand-in (only what pxs_offer_quote reads: which private objects exist)
+create schema if not exists storage;
+create table if not exists storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text not null, name text not null, unique (bucket_id, name));

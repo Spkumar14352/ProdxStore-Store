@@ -62,6 +62,26 @@ const UUID = /^[0-9a-f-]{36}$/i;
 const TOKEN = /^[0-9a-f]{48}$/;
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const rupees = (p: number) => "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const MAX_OFFERS = 3;
+
+/** Add-ons that can be bought with a product right now in this environment (server prices only). */
+async function offerQuote(slug: string, env: Env) {
+  const { data, error } = await db.rpc("pxs_offer_quote", { p_parent_slug: slug, p_env: env });
+  if (error) throw error;
+  return (data ?? []) as { offer_id: string; code: string; title: string; description: string | null; price_paise: number; product_id: string; product_name: string }[];
+}
+const publicOffer = (q: any) => ({ id: q.offer_id, title: q.title, description: q.description, price_paise: q.price_paise, product_name: q.product_name });
+
+/** Test-mode gate shared by create and offers. Returns an error response, or null when allowed. */
+function testGate(body: any) {
+  if (!TEST_READY) {
+    // Sanitized diagnostics: booleans only, never the values or their lengths.
+    console.warn(JSON.stringify({ event: "pxs_test_config", ...testConfigCheck() }));
+    return json({ error: "Test payments are not configured" }, 503);
+  }
+  if (!safeEqual(clean(body.test_key, 128), TEST_ACCESS)) return json({ error: "Test checkout is not available" }, 403);
+  return null;
+}
 
 async function hmacHex(secret: string, msg: string) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
@@ -152,8 +172,16 @@ async function signedDownloadUrl(key: string) {
 
 const GUARANTEE = "Covered by our 7-day money-back guarantee.";
 
-function deliveryEmail(o: any, link: string, expires: Date, maxDownloads: number, invoice: string | null, note: string | null) {
+type DlLink = { product_name: string; download_url: string };
+
+function deliveryEmail(o: any, links: DlLink[], expires: Date, maxDownloads: number, invoice: string | null, note: string | null) {
   const test = o.payment_env === "test";
+  const link = links[0].download_url;
+  const many = links.length > 1;
+  const btn = (href: string, label: string) => `<a href="${esc(href)}" style="display:inline-block;background:#ff7c0a;color:#1a0f05;font-weight:700;font-size:16px;text-decoration:none;padding:14px 26px;border-radius:12px">${label}</a>`;
+  const buttons = many
+    ? links.map((l) => `<p style="margin:0 0 6px;color:#ffffff;font-size:15px;font-weight:700">${esc(l.product_name)}</p><p style="margin:0 0 16px">${btn(l.download_url, "Download")}</p>`).join("")
+    : btn(link, "Download your files");
   const until = expires.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
   const html = `<!doctype html><html><body style="margin:0;background:#161413;font-family:Arial,Helvetica,sans-serif;color:#f7f5f3">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#161413;padding:32px 12px"><tr><td align="center">
@@ -161,8 +189,8 @@ function deliveryEmail(o: any, link: string, expires: Date, maxDownloads: number
 <tr><td style="padding:28px 28px 8px"><div style="font-size:18px;font-weight:700">Prod<span style="color:#ff7c0a">X</span>Store</div></td></tr>
 <tr><td style="padding:8px 28px 0"><h1 style="font-size:22px;margin:12px 0 6px;color:#ffffff">Your download is ready</h1>
 <p style="margin:0 0 4px;color:#c9c3be;font-size:15px">Hi ${esc(o.customer_name)}, thank you for buying <b style="color:#fff">${esc(o.product_name)}</b>.</p></td></tr>
-<tr><td style="padding:22px 28px"><a href="${esc(link)}" style="display:inline-block;background:#ff7c0a;color:#1a0f05;font-weight:700;font-size:16px;text-decoration:none;padding:14px 26px;border-radius:12px">Download your files</a>
-<p style="margin:14px 0 0;color:#a8a09a;font-size:13px">This private link works until ${until} and for up to ${maxDownloads} downloads. Please don't share it.</p></td></tr>
+<tr><td style="padding:22px 28px">${buttons}
+<p style="margin:14px 0 0;color:#a8a09a;font-size:13px">${many ? `Each private link works until ${until} and for up to ${maxDownloads} downloads.` : `This private link works until ${until} and for up to ${maxDownloads} downloads.`} Please don't share ${many ? "them" : "it"}.</p></td></tr>
 <tr><td style="padding:0 28px 22px"><table role="presentation" cellpadding="0" cellspacing="0" style="font-size:13px;color:#c9c3be">
 <tr><td style="padding:2px 14px 2px 0;color:#a8a09a">Order</td><td>${esc(o.order_no)}</td></tr>
 ${invoice ? `<tr><td style="padding:2px 14px 2px 0;color:#a8a09a">Invoice</td><td>${esc(invoice)}</td></tr>` : ""}
@@ -171,36 +199,58 @@ ${test ? `<tr><td style="padding:0 28px 16px"><p style="margin:0;color:#fbbf24;f
 <tr><td style="padding:0 28px 26px;border-top:1px solid #34302d"><p style="margin:16px 0 0;color:#a8a09a;font-size:13px;line-height:1.5">
 ${esc(note ?? GUARANTEE)} Need help? Reply to this email or write to <a href="mailto:${SUPPORT}" style="color:#ff9a3d">${SUPPORT}</a> with your order number.</p></td></tr>
 </table></td></tr></table></body></html>`;
-  const text = `Your download is ready\n\nHi ${o.customer_name}, thank you for buying ${o.product_name}.\n\nDownload: ${link}\n(Works until ${until}, up to ${maxDownloads} downloads. Please don't share it.)\n\nOrder: ${o.order_no}${invoice ? `\nInvoice: ${invoice}` : ""}\nAmount paid: ${rupees(o.paid_paise)}${test ? "\n\nTEST ORDER: Razorpay test mode, no real money was charged." : ""}\n\n${note ?? GUARANTEE} Help: ${SUPPORT}`;
+  const dlText = many
+    ? links.map((l) => `${l.product_name}\nDownload: ${l.download_url}`).join("\n\n") + `\n(Each link works until ${until}, up to ${maxDownloads} downloads. Please don't share them.)`
+    : `Download: ${link}\n(Works until ${until}, up to ${maxDownloads} downloads. Please don't share it.)`;
+  const text = `Your download is ready\n\nHi ${o.customer_name}, thank you for buying ${o.product_name}.\n\n${dlText}\n\nOrder: ${o.order_no}${invoice ? `\nInvoice: ${invoice}` : ""}\nAmount paid: ${rupees(o.paid_paise)}${test ? "\n\nTEST ORDER: Razorpay test mode, no real money was charged." : ""}\n\n${note ?? GUARANTEE} Help: ${SUPPORT}`;
   return { subject: `${test ? "[TEST ORDER] " : ""}Your download: ${o.product_name} (Order ${o.order_no})`, html, text };
 }
 
 /**
- * Create (or reuse) the order's private download link and email it once.
- * Returns null when the product isn't delivered through R2 (caller falls back to thank_you_url).
- * force=true (admin "resend"): resets the link's expiry and download count and always emails.
+ * Create (or reuse) the order's private download link(s) and email them once.
+ * Orders with add-ons (pxs_order_items) get one link per product that is still active; every other
+ * order keeps exactly one link for its product, as before.
+ * Returns null when the product isn't delivered as a private file (caller falls back to thank_you_url).
+ * force=true (admin "resend"): resets the links' expiry and download count and always emails.
  */
 async function deliver(orderId: string, force = false) {
   const { data: o } = await db.from("pxs_orders").select("*").eq("id", orderId).maybeSingle();
   if (!o || o.status !== "paid") return null;
-  const { data: p } = await db.from("pxs_products").select("id, file_key, download_limit, download_days, download_page, delivery_note").eq("id", o.product_id).maybeSingle();
-  if (!p || !fileReady(await productFile(p))) return null;
+  const { data: items } = await db.from("pxs_order_items").select("product_id, product_name, kind, status").eq("order_id", o.id);
+  const itemized = Array.isArray(items) && items.length > 0;
+  const productIds: string[] = itemized
+    ? items!.filter((i: any) => i.status === "active").sort((a: any, b: any) => (a.kind === "main" ? -1 : 1) - (b.kind === "main" ? -1 : 1)).map((i: any) => i.product_id)
+    : [o.product_id];
 
-  const expires = new Date(Date.now() + (p.download_days || 7) * 86400_000);
-  await db.from("pxs_downloads").upsert({
-    order_id: o.id, product_id: p.id, token: newToken(),
-    max_downloads: p.download_limit || 5, expires_at: expires.toISOString(),
-  }, { onConflict: "order_id", ignoreDuplicates: true });
-  if (force) {
-    await db.from("pxs_downloads").update({ download_count: 0, expires_at: expires.toISOString(), max_downloads: p.download_limit || 5 })
-      .eq("order_id", o.id);
+  const sel = "id, name, file_key, download_limit, download_days, download_page, delivery_note";
+  const products: any[] = [];
+  for (const pid of productIds) {
+    const { data: p } = await db.from("pxs_products").select(sel).eq("id", pid).maybeSingle();
+    if (p && fileReady(await productFile(p))) products.push(p);
   }
-  const { data: d } = await db.from("pxs_downloads").select("*").eq("order_id", o.id).single();
-  const link = `${PAY_ORIGIN}${p.download_page || "/d/"}${d.token}`;
+  if (!products.length) return null;
+  const main = products[0];
+
+  const links: DlLink[] = [];
+  let first: any = null;
+  for (const p of products) {
+    const expires = new Date(Date.now() + (p.download_days || 7) * 86400_000);
+    await db.from("pxs_downloads").upsert({
+      order_id: o.id, product_id: p.id, token: newToken(),
+      max_downloads: p.download_limit || 5, expires_at: expires.toISOString(),
+    }, { onConflict: "order_id,product_id", ignoreDuplicates: true });
+    if (force) {
+      await db.from("pxs_downloads").update({ download_count: 0, expires_at: expires.toISOString(), max_downloads: p.download_limit || 5 })
+        .eq("order_id", o.id).eq("product_id", p.id);
+    }
+    const { data: d } = await db.from("pxs_downloads").select("*").eq("order_id", o.id).eq("product_id", p.id).single();
+    links.push({ product_name: itemized ? p.name : o.product_name, download_url: `${PAY_ORIGIN}${p.download_page || "/d/"}${d.token}` });
+    if (!first) first = d;
+  }
 
   // Send the email once (or again when forced). The conditional update ("claim") stops the
   // browser verify call and the Razorpay webhook from both sending it. Email failures are
-  // recorded on the order and never undo the payment or the download link.
+  // recorded on the order and never undo the payment or the download links.
   let emailed = o.email_status === "sent";
   const gmail = gmailConfig();
   if (!gmail.configured || !gmail.senderOk) {
@@ -213,7 +263,7 @@ async function deliver(orderId: string, force = false) {
     if (claimed) {
       const { data: tx } = await db.from("pxs_transactions").select("invoice_no").eq("order_id", o.id)
         .eq("status", "success").order("paid_at", { ascending: false }).limit(1).maybeSingle();
-      const mail = deliveryEmail(o, link, new Date(d.expires_at), d.max_downloads, tx?.invoice_no ?? null, p.delivery_note ?? null);
+      const mail = deliveryEmail(o, links, new Date(first.expires_at), first.max_downloads, tx?.invoice_no ?? null, main.delivery_note ?? null);
       const sent = await sendMail({ to: o.email, ...mail, headers: { "X-PXS-Order": o.order_no } });
       if (sent.ok) {
         emailed = true;
@@ -225,7 +275,10 @@ async function deliver(orderId: string, force = false) {
       }
     }
   }
-  return { download_url: link, emailed, email: o.email, expires_at: d.expires_at, max_downloads: d.max_downloads };
+  return {
+    download_url: links[0].download_url, downloads: links, emailed, email: o.email,
+    expires_at: first.expires_at, max_downloads: first.max_downloads,
+  };
 }
 
 async function isAdmin(req: Request) {
@@ -253,14 +306,16 @@ Deno.serve(async (req) => {
       if (!TOKEN.test(token)) return json({ error: "This download link is not valid." }, 404);
       if (body.action === "download_info") {
         const { data: d } = await db.from("pxs_downloads")
-          .select("expires_at, max_downloads, download_count, pxs_orders(order_no, product_name, status)")
+          .select("expires_at, max_downloads, download_count, product_id, pxs_orders(id, order_no, product_name, status), pxs_products(name)")
           .eq("token", token).maybeSingle();
         if (!d) return json({ error: "This download link is not valid." }, 404);
         const o: any = (d as any).pxs_orders;
+        // Orders with add-ons: show which product this link is for, and refuse a refunded item.
+        const { data: item } = o?.id ? await db.from("pxs_order_items").select("status").eq("order_id", o.id).eq("product_id", (d as any).product_id).maybeSingle() : { data: null };
         return json({
-          product_name: o?.product_name, order_no: o?.order_no, expires_at: d.expires_at,
+          product_name: item ? (d as any).pxs_products?.name ?? o?.product_name : o?.product_name, order_no: o?.order_no, expires_at: d.expires_at,
           downloads_left: Math.max(d.max_downloads - d.download_count, 0),
-          expired: new Date(d.expires_at) < new Date(), paid: o?.status === "paid",
+          expired: new Date(d.expires_at) < new Date(), paid: o?.status === "paid" && item?.status !== "refunded",
         });
       }
       if (!R2_READY) {
@@ -320,16 +375,22 @@ Deno.serve(async (req) => {
       return json({ ok: true, delivery });
     }
 
+    // 0) Add-ons the checkout page may show for a product (none when no offer is switched on)
+    if (body.action === "offers") {
+      const env: Env = body.mode === "test" ? "test" : "live";
+      if (env === "test") { const denied = testGate(body); if (denied) return denied; }
+      const slug = clean(body.slug, 80);
+      const { data: product } = await db.from("pxs_products").select("price_paise, sales_enabled, is_active, currency").eq("slug", slug).eq("is_active", true).maybeSingle();
+      if (!product || product.currency !== "INR" || (env === "live" && product.sales_enabled === false)) return json({ offers: [] });
+      return json({ base_paise: product.price_paise, offers: (await offerQuote(slug, env)).map(publicOffer) });
+    }
+
     // 1) New purchase: full price or deposit (live), or a TEST purchase
     if (body.action === "create") {
       const env: Env = body.mode === "test" ? "test" : "live";
       if (env === "test") {
-        if (!TEST_READY) {
-          // Sanitized diagnostics: booleans only, never the values or their lengths.
-          console.warn(JSON.stringify({ event: "pxs_test_config", ...testConfigCheck() }));
-          return json({ error: "Test payments are not configured" }, 503);
-        }
-        if (!safeEqual(clean(body.test_key, 128), TEST_ACCESS)) return json({ error: "Test checkout is not available" }, 403);
+        const denied = testGate(body);
+        if (denied) return denied;
       } else if (!KEY_ID || !KEY_SECRET) return json({ error: "Payments are not configured yet" }, 503);
       const slug = clean(body.slug, 80);
       const plan = body.plan === "deposit" ? "deposit" : "full";
@@ -345,6 +406,37 @@ Deno.serve(async (req) => {
       if (product.external_checkout_url || product.currency !== "INR")
         return json({ error: "This product is not sold through this checkout" }, 400);
       if (plan === "deposit" && !product.deposit_paise) return json({ error: "Part payment is not available for this product" }, 400);
+
+      // Optional add-ons (order bump). The browser sends only the offer IDs it showed, with the price it
+      // showed; the server prices everything. Without add-ons the order is created exactly as before.
+      const reqOffers = body.offers === undefined || body.offers === null ? [] : body.offers;
+      if (!Array.isArray(reqOffers) || reqOffers.length > MAX_OFFERS) return json({ error: "This add-on can't be added. Please reload the page." }, 400);
+      if (reqOffers.length) {
+        const ids = reqOffers.map((x: any) => clean(x?.id, 40));
+        if (ids.some((id: string) => !UUID.test(id)) || new Set(ids).size !== ids.length)
+          return json({ error: "This add-on can't be added. Please reload the page." }, 400);
+        if (plan !== "full") return json({ error: "Add-ons can't be combined with part payment" }, 400);
+        const quote = await offerQuote(slug, env);
+        const byId = new Map(quote.map((q) => [q.offer_id, q]));
+        if (ids.some((id: string) => !byId.has(id)))
+          return json({ error: "An add-on you selected is no longer available. Please review your order.", code: "offer_unavailable", offers: quote.map(publicOffer), base_paise: product.price_paise }, 409);
+        const total = product.price_paise + ids.reduce((sum: number, id: string) => sum + byId.get(id)!.price_paise, 0);
+        const shownChanged = reqOffers.some((x: any) => !Number.isInteger(x?.price_paise) || x.price_paise !== byId.get(clean(x.id, 40))!.price_paise);
+        if (shownChanged || body.expected_total_paise !== total)
+          return json({ error: "The price has changed. Please review the new total and confirm again.", code: "price_changed", offers: quote.map(publicOffer), base_paise: product.price_paise }, 409);
+        const { data: rows, error: rpcErr } = await db.rpc("pxs_create_order_with_offers", {
+          p_slug: slug, p_env: env, p_customer_name: name, p_email: email, p_phone: phone || "",
+          p_order_no: env === "test" ? `PXS-TEST-${Date.now().toString(36).toUpperCase()}${newToken().slice(0, 4).toUpperCase()}` : null,
+          p_offer_ids: ids,
+        });
+        if (rpcErr) {
+          if (/PXS_OFFER_/.test(rpcErr.message ?? "")) return json({ error: "An add-on you selected is no longer available. Please review your order.", code: "offer_unavailable" }, 409);
+          throw rpcErr;
+        }
+        const bumped = Array.isArray(rows) ? rows[0] : rows;
+        if (!bumped || bumped.total_paise !== total) throw new Error("order total mismatch");
+        return json(await startPayment(bumped, bumped.total_paise, "full", product));
+      }
 
       const { data: order, error } = await db.from("pxs_orders").insert({
         product_id: product.id, product_name: product.name, customer_name: name, email, phone: phone || null,

@@ -52,6 +52,53 @@ PASS CR/LF in the buyer's name cannot add recipients or headers
 PASS email_test refused without the test access key
 PASS email_test status: booleans only
 PASS email_test sends only to the support inbox (request 'to' ignored)
+PASS offer configured: live OFF, test ON, ₹199, Kit hidden and not sold on its own
+PASS Kit ZIP not in storage: no add-on offered
+PASS missing asset: purchase with the add-on refused, nothing created
+PASS Kit in storage: add-on offered in TEST at ₹199 (base ₹499)
+PASS offer list exposes no bucket, path or file name
+PASS live: no add-on offered
+PASS test offers need the test access key
+PASS tampered add-on price refused (409, current price returned)
+PASS tampered/stale total refused
+PASS missing quoted total refused
+PASS unknown offer ID refused
+PASS duplicate offer ID refused
+PASS malformed offer ID refused
+PASS malformed offers field refused
+PASS add-on cannot be attached to another product
+PASS no order created by any refused request
+PASS bump selected: one Razorpay TEST order for ₹698 (69800 paise)
+PASS order ₹698 with item snapshots ₹499 + ₹199
+PASS order name lists both products
+PASS item price snapshot cannot be changed
+PASS no download before payment
+PASS ₹499 payment cannot settle the ₹698 order
+PASS paid: two labelled links (Blueprint, then Kit)
+PASS separate private links on the download page
+PASS one email with both labelled links and ₹698 paid
+PASS Blueprint link -> Blueprint ZIP
+PASS Kit link -> Kit ZIP only
+PASS Kit download page names the Kit
+PASS duplicate webhooks and repeated verify: same 2 links, one email
+PASS base only: ₹499, no add-on items (old path)
+PASS base only: one Blueprint link, no Kit entitlement
+PASS base-only email does not mention the Kit
+PASS failed bump payment: no entitlements
+PASS ₹199 refund webhook accepted
+PASS ₹199 refund: Kit revoked, Blueprint still downloads
+PASS refund recorded once; payment still counted (history kept)
+PASS Kit download page shows refunded
+PASS remaining ₹499 refunded: payment refunded, Blueprint revoked too
+PASS full ₹698 refund: both products revoked
+PASS ₹100 partial refund: recorded for review, no access removed
+PASS review refund logged (refund id only)
+PASS disabled offer: not shown, purchase refused
+PASS live: no add-on, add-on refused, base ₹499 live checkout unchanged
+PASS Kit alone: live checkout refused
+PASS anon cannot read offers, order items or refunds
+PASS HQ (admin) sees no TEST order items
+PASS anon cannot call the quote or refund functions
 PASS failure logs carry codes only: no secrets, tokens or customer addresses
 
-55 passed, 0 failed
+102 passed, 0 failed
