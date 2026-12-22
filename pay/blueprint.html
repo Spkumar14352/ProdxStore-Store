@@ -64,6 +64,16 @@
   .bump label.bump-row{display:flex;gap:12px;align-items:flex-start;margin:0;cursor:pointer;color:var(--text)}
   .bump input{width:20px;height:20px;margin-top:2px;accent-color:var(--accent);flex:0 0 auto}
   .bump .bt{font-weight:700;font-size:15px;line-height:1.35}
+  .kitcover{flex:0 0 82px;width:82px;aspect-ratio:3/4;border-radius:7px;padding:8px 7px;display:flex;flex-direction:column;justify-content:space-between;
+    background:linear-gradient(160deg,#2f2925 0%,#181614 75%);border:1px solid var(--line);box-shadow:0 10px 22px rgba(0,0,0,.45),inset 3px 0 0 var(--accent);position:relative}
+  .kitcover::after{content:"";position:absolute;inset:4px -5px -5px 4px;border-radius:7px;border:1px solid var(--line);background:#1d1a18;z-index:-1}
+  .kitcover small{font-size:6px;letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
+  .kitcover .kt{font-weight:800;font-size:8.5px;line-height:1.15;color:var(--text)}
+  .kitcover .kt em{color:var(--accent);font-style:normal}
+  .kitcover .kb{width:18px;height:2px;background:var(--accent);border-radius:2px;margin-bottom:4px}
+  .kitcover .kf{display:flex;gap:2px;flex-wrap:wrap}
+  .kitcover .kf span{font-size:5.5px;font-weight:700;color:var(--accent-ink);background:var(--accent);border-radius:2px;padding:1px 2px}
+  .bump .bump-row{isolation:isolate}
   .bump .bd{display:block;color:var(--soft);font-size:13px;margin-top:4px}
   .summary{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:14px;color:var(--soft)}
   .summary div{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
@@ -202,6 +212,11 @@ async function loadCheckout() {
       <div class="bump">
         <label class="bump-row" for="bump_${esc(o.id)}">
           <input type="checkbox" id="bump_${esc(o.id)}" aria-describedby="bumpd_${esc(o.id)}" />
+          <span class="kitcover" aria-hidden="true">
+            <small>ProdX Digital</small>
+            <span><span class="kb" style="display:block"></span><span class="kt">Business <em>Communication</em> Template Kit</span></span>
+            <span class="kf"><span>PDF</span><span>DOCX</span><span>TXT</span></span>
+          </span>
           <span><span class="bt">${esc(o.title)}</span><span class="bd" id="bumpd_${esc(o.id)}">${esc(o.description || "")}</span></span>
         </label>
       </div>`).join("") + `
