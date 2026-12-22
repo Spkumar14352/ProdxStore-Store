@@ -75,6 +75,9 @@ async function rest(req: Request): Promise<Response> {
       const fn = ident(path.slice(4)); const args = await req.json();
       const names = Object.keys(args);
       const rows = await sql.unsafe(`select * from ${fn}(${names.map((n, i) => `${n} => $${i + 1}`).join(",")})`, names.map((n) => args[n]));
+      // Like PostgREST: a scalar function returns its value, not a row.
+      const fname = path.slice(4);
+      if (rows.length === 1 && Object.keys(rows[0]).length === 1 && fname in rows[0]) return Response.json(rows[0][fname]);
       return Response.json(rows);
     }
     const table = ident(path);
@@ -384,6 +387,164 @@ check(r.status === 200 && r.body.status.ready === true && r.body.status.refresh_
 before = emails.length;
 r = await call({ action: "email_test", test_key: KEY, send: true, to: "customer@example.com" });
 check(r.status === 200 && r.body.ok === true && emails.length === before + 1 && emails[before].to === "prodxstoresupport@gmail.com" && emails[before].subject.startsWith("[TEST]"), "email_test sends only to the support inbox (request 'to' ignored)");
+
+// ---------------------------------------------------------------- Order bump: Business Communication Template Kit
+const KIT = "business-communication-template-kit";
+const KIT_PATH = "business-communication-template-kit/v1.0/ProdX_Digital_Business_Communication_Template_Kit_v1.0.zip";
+const BP_PATH = "ai-business-automation-blueprint/v1.0/ProdX_Digital_AI_Business_Automation_Blueprint_v1.0.zip";
+const T = { mode: "test", test_key: KEY };
+let bseq = 0;
+async function payAndVerify(s: any, over: Record<string, unknown> = {}) {
+  const ro = rz.orders.get(s.razorpay_order_id); const pid = `pay_B${++bseq}`; pay(pid, ro, over);
+  const r = await call({ action: "verify", razorpay_order_id: ro.id, razorpay_payment_id: pid, razorpay_signature: await hmac(env.RAZORPAY_TEST_KEY_SECRET, `${ro.id}|${pid}`) });
+  return { ro, pid, r };
+}
+const refundEvt = (id: string, payment_id: string, amount: number) => ({ event: "refund.processed", payload: { refund: { entity: { id, payment_id, amount } } } });
+
+// Configuration: offer off for live, on for test; product hidden and not sellable on its own
+const [cfg] = await sql`select o.live_enabled, o.test_enabled, o.price_paise, p.sales_enabled, p.show_in_store, p.price_paise kit_price from pxs_offers o join pxs_products p on p.id = o.offer_product_id where o.code = 'blueprint-template-kit-bump'`;
+check(cfg.live_enabled === false && cfg.test_enabled === true && cfg.price_paise === 19900 && cfg.sales_enabled === false && cfg.show_in_store === false, "offer configured: live OFF, test ON, ₹199, Kit hidden and not sold on its own");
+
+// Missing private asset: the offer is not shown and cannot be bought
+r = await call({ action: "offers", slug: BP, ...T });
+check(r.status === 200 && r.body.offers.length === 0, "Kit ZIP not in storage: no add-on offered");
+const [offerRow] = await sql`select id from pxs_offers where code = 'blueprint-template-kit-bump'`;
+const OFFER = offerRow.id;
+r = await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 });
+check(r.status === 409 && r.body.code === "offer_unavailable" && !(await sql`select 1 from pxs_order_items`).length, "missing asset: purchase with the add-on refused, nothing created");
+
+await sql`insert into storage.objects (bucket_id, name) values ('pxd-products', ${KIT_PATH})`;
+r = await call({ action: "offers", slug: BP, ...T });
+const offered = r.body.offers?.[0];
+check(r.body.offers.length === 1 && offered.id === OFFER && offered.price_paise === 19900 && offered.title === "Add the Business Communication Template Kit for ₹199" && r.body.base_paise === 49900, "Kit in storage: add-on offered in TEST at ₹199 (base ₹499)");
+check(!JSON.stringify(r.body).includes("pxd-products") && !JSON.stringify(r.body).includes(".zip"), "offer list exposes no bucket, path or file name");
+r = await call({ action: "offers", slug: BP });
+check(r.status === 200 && r.body.offers.length === 0, "live: no add-on offered");
+r = await call({ action: "offers", slug: BP, mode: "test", test_key: "wrong-wrong-wrong-wrong-wrong" });
+check(r.status === 403, "test offers need the test access key");
+
+// Tampering and stale quotes
+const n0 = (await sql`select count(*)::int n from pxs_orders`)[0].n;
+r = await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 1 }], expected_total_paise: 49901 });
+check(r.status === 409 && r.body.code === "price_changed" && r.body.offers[0].price_paise === 19900, "tampered add-on price refused (409, current price returned)");
+r = await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 49900 });
+check(r.status === 409 && r.body.code === "price_changed", "tampered/stale total refused");
+r = await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }] });
+check(r.status === 409 && r.body.code === "price_changed", "missing quoted total refused");
+r = await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: crypto.randomUUID(), price_paise: 19900 }], expected_total_paise: 69800 });
+check(r.status === 409 && r.body.code === "offer_unavailable", "unknown offer ID refused");
+r = await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }, { id: OFFER, price_paise: 19900 }], expected_total_paise: 89700 });
+check(r.status === 400, "duplicate offer ID refused");
+r = await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: "../../etc", price_paise: 19900 }], expected_total_paise: 69800 });
+check(r.status === 400, "malformed offer ID refused");
+r = await call({ action: "create", slug: BP, ...T, ...buyer, offers: "kit" });
+check(r.status === 400, "malformed offers field refused");
+r = await call({ action: "create", slug: "mega-ai-prompt-vault", mode: "test", test_key: KEY, name: "L", email: "l@example.com", phone: "9876543210", offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 59800 });
+check(r.status === 409 && r.body.code === "offer_unavailable", "add-on cannot be attached to another product");
+check((await sql`select count(*)::int n from pxs_orders`)[0].n === n0, "no order created by any refused request");
+
+// Bump selected: ₹698, one Razorpay order, item snapshots
+const sb = (await call({ action: "create", slug: BP, ...T, ...buyer, amount: 1, total_paise: 1, offers: [{ id: OFFER, price_paise: 19900, product_id: "x" }], expected_total_paise: 69800 })).body;
+check(sb.amount === 69800 && rz.orders.get(sb.razorpay_order_id).amount === 69800 && sb.test_mode === true && sb.key_id.startsWith("rzp_test_"), "bump selected: one Razorpay TEST order for ₹698 (69800 paise)");
+const items = await sql`select i.kind, i.product_name, i.price_paise, i.status from pxs_order_items i join pxs_orders o on o.id = i.order_id where o.id = ${sb.order_id} order by kind`;
+const [ob] = await sql`select total_paise, product_name, payment_env, status from pxs_orders where id = ${sb.order_id}`;
+check(items.length === 2 && items[0].kind === "bump" && items[0].price_paise === 19900 && items[1].kind === "main" && items[1].price_paise === 49900 && ob.total_paise === 69800 && ob.payment_env === "test", "order ₹698 with item snapshots ₹499 + ₹199");
+check(ob.product_name === "The AI Business Automation Blueprint + Business Communication Template Kit", "order name lists both products");
+let threw = false; try { await sql`update pxs_order_items set price_paise = 1 where order_id = ${sb.order_id}`; } catch { threw = true; }
+check(threw, "item price snapshot cannot be changed");
+// Not paid yet: no entitlement
+check(!(await sql`select 1 from pxs_downloads where order_id = ${sb.order_id}`).length, "no download before payment");
+// Wrong amount (₹499 paid for a ₹698 order) refused
+const roB = rz.orders.get(sb.razorpay_order_id);
+pay("pay_BWRONG", roB, { amount: 49900 });
+r = await call({ action: "verify", razorpay_order_id: roB.id, razorpay_payment_id: "pay_BWRONG", razorpay_signature: await hmac(env.RAZORPAY_TEST_KEY_SECRET, `${roB.id}|pay_BWRONG`) });
+check(r.status === 400 && (await sql`select status from pxs_orders where id = ${sb.order_id}`)[0].status === "pending", "₹499 payment cannot settle the ₹698 order");
+
+before = emails.length;
+const vb = await payAndVerify(sb);
+const dl = vb.r.body.delivery;
+check(vb.r.status === 200 && vb.r.body.order_status === "paid" && dl.downloads?.length === 2 && dl.downloads[0].product_name === "The AI Business Automation Blueprint" && dl.downloads[1].product_name === "Business Communication Template Kit", "paid: two labelled links (Blueprint, then Kit)");
+check(dl.download_url === dl.downloads[0].download_url && dl.downloads.every((x: any) => x.download_url.startsWith("https://pay.prodxstore.com/blueprint/d/")) && new Set(dl.downloads.map((x: any) => x.download_url)).size === 2, "separate private links on the download page");
+const mail = emails[before];
+check(emails.length === before + 1 && mail.subject.startsWith("[TEST ORDER]") && dl.downloads.every((x: any) => mail.html.includes(x.download_url) && mail.text.includes(x.download_url)) && /Business Communication Template Kit/.test(mail.text) && /₹698/.test(mail.text), "one email with both labelled links and ₹698 paid");
+const [tokBP, tokKit] = dl.downloads.map((x: any) => x.download_url.split("/").pop());
+r = await call({ action: "download", token: tokBP });
+check(r.status === 200 && r.body.url.includes(BP_PATH), "Blueprint link -> Blueprint ZIP");
+r = await call({ action: "download", token: tokKit });
+check(r.status === 200 && r.body.url.includes(KIT_PATH) && !r.body.url.includes("ai-business-automation-blueprint"), "Kit link -> Kit ZIP only");
+r = await call({ action: "download_info", token: tokKit });
+check(r.body.product_name === "Business Communication Template Kit" && r.body.paid === true && r.body.downloads_left === 4, "Kit download page names the Kit");
+// Duplicate callbacks / webhooks: no new links, no second email
+const capB = { event: "payment.captured", payload: { payment: { entity: rz.payments.get(vb.pid) } } };
+await hook(capB, env.RAZORPAY_TEST_WEBHOOK_SECRET); await hook(capB, env.RAZORPAY_TEST_WEBHOOK_SECRET);
+r = await call({ action: "verify", razorpay_order_id: vb.ro.id, razorpay_payment_id: vb.pid, razorpay_signature: await hmac(env.RAZORPAY_TEST_KEY_SECRET, `${vb.ro.id}|${vb.pid}`) });
+check(emails.length === before + 1 && (await sql`select count(*)::int n from pxs_downloads where order_id = ${sb.order_id}`)[0].n === 2 && r.body.delivery.downloads.map((x: any) => x.download_url).join() === dl.downloads.map((x: any) => x.download_url).join(), "duplicate webhooks and repeated verify: same 2 links, one email");
+
+// Bump not selected (or un-ticked before paying): ₹499, exactly the old path
+const sn = (await call({ action: "create", slug: BP, ...T, ...buyer })).body;
+check(sn.amount === 49900 && !(await sql`select 1 from pxs_order_items where order_id = ${sn.order_id}`).length, "base only: ₹499, no add-on items (old path)");
+const vn = await payAndVerify(sn);
+check(vn.r.body.order_status === "paid" && vn.r.body.delivery.downloads.length === 1 && vn.r.body.delivery.downloads[0].product_name === "The AI Business Automation Blueprint" && (await sql`select count(*)::int n from pxs_downloads where order_id = ${sn.order_id}`)[0].n === 1, "base only: one Blueprint link, no Kit entitlement");
+check(!emails[emails.length - 1].text.includes("Template Kit"), "base-only email does not mention the Kit");
+
+// Failed payment on a bump order: nothing delivered
+const sf = (await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 })).body;
+await hook({ event: "payment.failed", payload: { payment: { entity: pay("pay_BF", rz.orders.get(sf.razorpay_order_id), { status: "failed" }) } } }, env.RAZORPAY_TEST_WEBHOOK_SECRET);
+check((await sql`select status from pxs_orders where id = ${sf.order_id}`)[0].status === "pending" && !(await sql`select 1 from pxs_downloads where order_id = ${sf.order_id}`).length, "failed bump payment: no entitlements");
+
+// Partial refund of the Kit price: only the Kit is revoked (idempotent)
+check(await hook(refundEvt("rfnd_K1", vb.pid, 19900), env.RAZORPAY_TEST_WEBHOOK_SECRET) === 200, "₹199 refund webhook accepted");
+await hook(refundEvt("rfnd_K1", vb.pid, 19900), env.RAZORPAY_TEST_WEBHOOK_SECRET);
+r = await call({ action: "download", token: tokKit });
+const r2 = await call({ action: "download", token: tokBP });
+check(r.status === 410 && /refunded/.test(r.body.error) && r2.status === 200, "₹199 refund: Kit revoked, Blueprint still downloads");
+check((await sql`select count(*)::int n from pxs_refunds where razorpay_refund_id = 'rfnd_K1'`)[0].n === 1 && (await sql`select status from pxs_transactions where razorpay_payment_id = ${vb.pid}`)[0].status === "success", "refund recorded once; payment still counted (history kept)");
+check((await call({ action: "download_info", token: tokKit })).body.paid === false, "Kit download page shows refunded");
+// Rest refunded later: everything revoked
+await hook(refundEvt("rfnd_K2", vb.pid, 49900), env.RAZORPAY_TEST_WEBHOOK_SECRET);
+r = await call({ action: "download", token: tokBP });
+check(r.status === 410 && (await sql`select status from pxs_transactions where razorpay_payment_id = ${vb.pid}`)[0].status === "refunded", "remaining ₹499 refunded: payment refunded, Blueprint revoked too");
+
+// Full refund at once; and an odd partial amount goes to review without removing access
+const sF = (await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 })).body;
+const vF = await payAndVerify(sF);
+await hook(refundEvt("rfnd_F1", vF.pid, 69800), env.RAZORPAY_TEST_WEBHOOK_SECRET);
+check((await Promise.all(vF.r.body.delivery.downloads.map((x: any) => call({ action: "download", token: x.download_url.split("/").pop() })))).every((x) => x.status === 410), "full ₹698 refund: both products revoked");
+const sR = (await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 })).body;
+const vR = await payAndVerify(sR);
+await hook(refundEvt("rfnd_R1", vR.pid, 10000), env.RAZORPAY_TEST_WEBHOOK_SECRET);
+check((await sql`select outcome from pxs_refunds where razorpay_refund_id = 'rfnd_R1'`)[0].outcome === "review" && (await Promise.all(vR.r.body.delivery.downloads.map((x: any) => call({ action: "download", token: x.download_url.split("/").pop() })))).every((x) => x.status === 200), "₹100 partial refund: recorded for review, no access removed");
+check(logs.some((l) => l.includes("pxs_refund_review")), "review refund logged (refund id only)");
+
+// Offer switched off for test: not shown, not buyable
+await sql`update pxs_offers set test_enabled = false`;
+r = await call({ action: "offers", slug: BP, ...T });
+const rOff = await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 });
+check(r.body.offers.length === 0 && rOff.status === 409, "disabled offer: not shown, purchase refused");
+await sql`update pxs_offers set test_enabled = true`;
+
+// Live: product on sale but the offer is live-OFF -> base checkout unchanged, add-on refused
+await sql`update pxs_products set sales_enabled = true where slug = ${BP}`;
+r = await call({ action: "offers", slug: BP });
+const rl = await call({ action: "create", slug: BP, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 });
+const rb = await call({ action: "create", slug: BP, ...buyer });
+check(r.body.offers.length === 0 && rl.status === 409 && rb.status === 200 && rb.body.amount === 49900 && rb.body.key_id === env.RAZORPAY_KEY_ID && !rb.body.test_mode, "live: no add-on, add-on refused, base ₹499 live checkout unchanged");
+await sql`update pxs_products set sales_enabled = false where slug = ${BP}`;
+// Kit cannot be bought on its own in live
+r = await call({ action: "create", slug: KIT, ...buyer });
+check(r.status === 400 && /not on sale/.test(r.body.error), "Kit alone: live checkout refused");
+
+// Who can read the new tables
+await sql`set role anon`;
+let anonRead = 0; for (const t of ["pxs_offers", "pxs_order_items", "pxs_refunds"]) { try { anonRead += (await sql.unsafe(`select count(*)::int n from ${t}`))[0].n; anonRead += 1000; } catch { /* refused */ } }
+await sql`reset role`;
+check(anonRead === 0, "anon cannot read offers, order items or refunds");
+await sql`set role authenticated`; await sql`select set_config('test.uid','99999999-9999-9999-9999-999999999999', false)`;
+const hqItems = (await sql`select count(*)::int n from pxs_order_items`)[0].n;
+await sql`reset role`;
+check(hqItems === 0, "HQ (admin) sees no TEST order items");
+let anonRpc = false; await sql`set role anon`; try { await sql`select * from pxs_offer_quote(${BP}, 'test')`; anonRpc = true; } catch { /* refused */ } try { await sql`select pxs_apply_item_refund('x','y',1,'test')`; anonRpc = true; } catch { /* refused */ } await sql`reset role`;
+check(!anonRpc, "anon cannot call the quote or refund functions");
 
 // Nothing sensitive in the logs
 const logText = logs.join("\n");

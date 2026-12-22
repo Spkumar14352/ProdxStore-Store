@@ -60,6 +60,17 @@
   .pay:hover{background:var(--accent-2)}
   .pay[disabled]{opacity:.55;cursor:not-allowed}
   .err{color:var(--err);font-size:14px;min-height:20px;margin-top:10px}
+  .bump{margin:18px 0 4px;border:1px dashed rgba(255,128,14,.55);background:rgba(255,128,14,.06);border-radius:14px;padding:14px}
+  .bump label.bump-row{display:flex;gap:12px;align-items:flex-start;margin:0;cursor:pointer;color:var(--text)}
+  .bump input{width:20px;height:20px;margin-top:2px;accent-color:var(--accent);flex:0 0 auto}
+  .bump .bt{font-weight:700;font-size:15px;line-height:1.35}
+  .bump .bd{display:block;color:var(--soft);font-size:13px;margin-top:4px}
+  .summary{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:14px;color:var(--soft)}
+  .summary div{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
+  .summary .tot{color:var(--text);font-weight:700;font-size:16px;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
+  .dl-list{display:grid;gap:12px;margin-top:8px}
+  .dl-list .pay{margin-top:4px}
+  .dl-name{font-weight:700;margin-top:8px}
   .trust{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;margin-top:14px;font-size:13px;color:var(--muted)}
   .trust span::before{content:"✓ ";color:var(--accent)}
   .note{color:var(--muted);font-size:13px;margin-top:12px}
@@ -110,7 +121,7 @@ if (testKey) history.replaceState(null, "", location.pathname);
 async function api(body) {
   const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY }, body: JSON.stringify(body) });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || "Something went wrong");
+  if (!r.ok) { const e = new Error(d.error || "Something went wrong"); e.status = r.status; e.data = d; throw e; }
   return d;
 }
 function setPill(text, test) { const p = $("#modePill"); p.hidden = false; p.textContent = text; p.classList.toggle("test", !!test); }
@@ -136,6 +147,12 @@ async function loadCheckout() {
   } catch { /* shown below */ }
   if (!p) { app.innerHTML = `<div class="center">This product is not available.</div>`; return; }
   const open = p.sales_enabled || !!testKey;
+  // Optional add-on (order bump): shown only when the server offers one. Prices always come from the server.
+  let offers = [];
+  if (open) {
+    try { offers = (await api({ action: "offers", slug: SLUG, ...(testKey ? { mode: "test", test_key: testKey } : {}) })).offers || []; }
+    catch { offers = []; }
+  }
   if (testKey) setPill("TEST MODE · Razorpay sandbox", true);
   else if (!p.sales_enabled) setPill("Not on sale yet");
   app.innerHTML = `
@@ -164,6 +181,7 @@ async function loadCheckout() {
         <label for="name">Full name</label><input id="name" type="text" autocomplete="name" required />
         <label for="email">Email address <span class="opt">(your download link is sent here)</span></label><input id="email" type="email" autocomplete="email" required />
         <label for="phone">Phone number <span class="opt">(optional)</span></label><input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="+91" />
+        <div id="bumpBox"></div>
         <label class="consent"><input id="agree" type="checkbox" required />
           <span>I agree to the <a href="${SITE}/terms" target="_blank" rel="noopener">Terms</a> and the <a href="${SITE}/refund-policy" target="_blank" rel="noopener">Refund policy</a>.</span></label>
         <button class="pay" id="payBtn" type="submit" ${open ? "" : "disabled"}>${open ? `Pay ${rupees(p.price_paise)} securely` : "Not on sale yet"}</button>
@@ -174,6 +192,32 @@ async function loadCheckout() {
     </aside>
   </div>`;
   if (!open) return;
+  const base = p.price_paise;
+  const selected = () => offers.filter((o) => { const c = document.getElementById("bump_" + o.id); return c && c.checked; });
+  const total = () => base + selected().reduce((t, o) => t + o.price_paise, 0);
+  function renderBump() {
+    const box = $("#bumpBox");
+    if (!offers.length) { box.innerHTML = ""; $("#payBtn").textContent = `Pay ${rupees(base)} securely`; return; }
+    box.innerHTML = offers.map((o) => `
+      <div class="bump">
+        <label class="bump-row" for="bump_${esc(o.id)}">
+          <input type="checkbox" id="bump_${esc(o.id)}" aria-describedby="bumpd_${esc(o.id)}" />
+          <span><span class="bt">${esc(o.title)}</span><span class="bd" id="bumpd_${esc(o.id)}">${esc(o.description || "")}</span></span>
+        </label>
+      </div>`).join("") + `
+      <div class="summary" aria-live="polite" id="summary"></div>`;
+    offers.forEach((o) => document.getElementById("bump_" + o.id).addEventListener("change", updateTotal));
+    updateTotal();
+  }
+  function updateTotal() {
+    const sel = selected();
+    const sum = $("#summary");
+    if (sum) sum.innerHTML = `<div><span>${esc(p.name)}</span><span>${rupees(base)}</span></div>` +
+      sel.map((o) => `<div><span>${esc(o.product_name)}</span><span>${rupees(o.price_paise)}</span></div>`).join("") +
+      `<div class="tot"><span>Total (INR)</span><span>${rupees(total())}</span></div>`;
+    $("#payBtn").textContent = `Pay ${rupees(total())} securely`;
+  }
+  renderBump();
   $("#f").addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = $("#err"); err.textContent = "";
@@ -182,10 +226,21 @@ async function loadCheckout() {
     if (!$("#agree").checked) { err.textContent = "Please accept the Terms and Refund policy."; return; }
     const btn = $("#payBtn"); const label = btn.textContent; btn.disabled = true; btn.textContent = "Opening payment…";
     try {
-      // Only the product slug is sent: price, keys and file are decided by the server.
-      const s = await api({ action: "create", slug: SLUG, name, email, phone, ...(testKey ? { mode: "test", test_key: testKey } : {}) });
+      // Only the product slug and any add-on the buyer ticked are sent (with the price shown, so the
+      // server can refuse a stale quote). Price, keys and files are decided by the server.
+      const sel = selected();
+      const s = await api({ action: "create", slug: SLUG, name, email, phone,
+        ...(sel.length ? { offers: sel.map((o) => ({ id: o.id, price_paise: o.price_paise })), expected_total_paise: total() } : {}),
+        ...(testKey ? { mode: "test", test_key: testKey } : {}) });
       openRazorpay(s, () => { btn.disabled = false; btn.textContent = label; err.textContent = "Payment cancelled. You have not been charged."; });
-    } catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = label; }
+    } catch (x) {
+      btn.disabled = false;
+      if (x.status === 409 && x.data && Array.isArray(x.data.offers)) {
+        // The add-on changed or is gone: show the current offer, un-ticked, and ask the buyer to confirm again.
+        offers = x.data.offers; renderBump();
+      } else btn.textContent = label;
+      err.textContent = x.message;
+    }
   });
 }
 
@@ -220,8 +275,11 @@ function showDone(r) {
     app.innerHTML = `<div class="card narrow">${testLine}
       <div class="big">✅</div><h2>Payment successful</h2>
       <p>Order <b>${esc(r.order_no)}</b> · Invoice <span class="inv">${esc(r.invoice_no)}</span></p>
-      <a class="pay" href="${esc(d.download_url)}">Download your files</a>
-      <p class="note">${d.emailed ? `We've also emailed this link to <b>${esc(d.email)}</b>. ` : ""}It works until ${esc(longDate(d.expires_at))}, for up to ${esc(d.max_downloads)} downloads. Please keep it private.</p></div>`;
+      ${d.downloads && d.downloads.length > 1
+        ? `<div class="dl-list">${d.downloads.map((x) => `<div><div class="dl-name">${esc(x.product_name)}</div><a class="pay" href="${esc(x.download_url)}">Download</a></div>`).join("")}</div>
+           <p class="note">${d.emailed ? `We've also emailed these links to <b>${esc(d.email)}</b>. ` : ""}Each works until ${esc(longDate(d.expires_at))}, for up to ${esc(d.max_downloads)} downloads. Please keep them private.</p></div>`
+        : `<a class="pay" href="${esc(d.download_url)}">Download your files</a>
+      <p class="note">${d.emailed ? `We've also emailed this link to <b>${esc(d.email)}</b>. ` : ""}It works until ${esc(longDate(d.expires_at))}, for up to ${esc(d.max_downloads)} downloads. Please keep it private.</p></div>`}`;
     return;
   }
   app.innerHTML = `<div class="card narrow">${testLine}<div class="big">✅</div><h2>Payment successful</h2>
@@ -229,7 +287,7 @@ function showDone(r) {
 }
 
 async function loadDownload(token) {
-  document.title = "Your download · The AI Business Automation Blueprint";
+  document.title = "Your download · ProdXStore";
   try {
     const i = await api({ action: "download_info", token });
     const usable = i.paid && !i.expired && i.downloads_left > 0;

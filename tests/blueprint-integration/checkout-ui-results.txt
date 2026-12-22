@@ -1,0 +1,12 @@
+PASS desktop: add-on shown, not ticked by default
+PASS desktop: total ₹499 before ticking
+PASS desktop: brief copy shown
+PASS keyboard Space ticks it: total ₹698
+PASS price change announced (aria-live)
+PASS amount shown once per line, INR total once
+PASS untick: back to ₹499
+PASS sends only offer id, shown price and shown total
+PASS unticked: no add-on sent (₹499 order)
+PASS offer off: no add-on, button unchanged
+PASS stale price: payment not opened, add-on un-ticked with the new price
+PASS mobile 375px: fits, no horizontal scroll, ₹698
