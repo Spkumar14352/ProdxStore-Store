@@ -546,6 +546,58 @@ check(hqItems === 0, "HQ (admin) sees no TEST order items");
 let anonRpc = false; await sql`set role anon`; try { await sql`select * from pxs_offer_quote(${BP}, 'test')`; anonRpc = true; } catch { /* refused */ } try { await sql`select pxs_apply_item_refund('x','y',1,'test')`; anonRpc = true; } catch { /* refused */ } await sql`reset role`;
 check(!anonRpc, "anon cannot call the quote or refund functions");
 
+// ---------------------------------------------------------------- Checkout reliability (23 Dec)
+// Backend quote: name, base price and add-ons come from the server
+r = await call({ action: "offers", slug: BP, ...T });
+check(r.body.name === "The AI Business Automation Blueprint" && r.body.base_paise === 49900 && r.body.currency === "INR" && r.body.sales_open === true && r.body.offers.length === 1, "quote: name, base price, currency and add-on from the backend");
+r = await call({ action: "offers", slug: BP });
+check(r.body.sales_open === false && r.body.offers.length === 0 && r.body.base_paise === 49900, "quote (live, Blueprint off in this run): sales closed, no add-on");
+
+// Stale base price: the page showed ₹399 but the price is ₹499 -> confirm again, nothing created
+const nStale = (await sql`select count(*)::int n from pxs_orders`)[0].n;
+r = await call({ action: "create", slug: BP, ...T, ...buyer, expected_total_paise: 39900 });
+check(r.status === 409 && r.body.code === "price_changed" && r.body.base_paise === 49900 && (await sql`select count(*)::int n from pxs_orders`)[0].n === nStale, "stale base price refused (409), current ₹499 returned, no order");
+r = await call({ action: "create", slug: BP, ...T, ...buyer, expected_total_paise: 49900 });
+check(r.status === 200 && r.body.amount === 49900, "matching base total accepted (₹499)");
+
+// Partial fulfillment: the Kit file disappears after the order is placed
+const sP = (await call({ action: "create", slug: BP, ...T, ...buyer, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 })).body;
+await sql`delete from storage.objects where name = ${KIT_PATH}`;
+before = emails.length;
+const vP = await payAndVerify(sP);
+const dP = vP.r.body.delivery;
+const itP = await sql`select kind, fulfillment_status, fulfillment_error, delivery_attempts from pxs_order_items where order_id = ${sP.order_id} order by kind`;
+check(vP.r.body.order_status === "paid" && dP.complete === false && dP.downloads.length === 1 && dP.downloads[0].slug === BP && dP.pending.join() === "Business Communication Template Kit", "Kit file missing: Blueprint delivered, Kit pending, complete=false");
+check(itP[0].kind === "bump" && itP[0].fulfillment_status === "failed" && itP[0].fulfillment_error === "file_unavailable" && itP[1].fulfillment_status === "delivered", "item status: Blueprint delivered, Kit failed (file_unavailable)");
+check(!(await sql`select 1 from pxs_downloads d join pxs_products p on p.id = d.product_id where d.order_id = ${sP.order_id} and p.slug = ${KIT}`).length, "no Kit link issued for a missing file");
+const [oP] = await sql`select email_status, email_error from pxs_orders where id = ${sP.order_id}`;
+check(emails.length === before + 1 && oP.email_status === "partial" && /Still being prepared: Business Communication Template Kit/.test(emails[before].text) && emails[before].text.includes(dP.downloads[0].download_url), "partial email: Blueprint link + 'still being prepared' note; status partial");
+// Retry while still missing: no new email, Blueprint link unchanged
+const bpTok = dP.downloads[0].download_url;
+r = await call({ action: "verify", razorpay_order_id: vP.ro.id, razorpay_payment_id: vP.pid, razorpay_signature: await hmac(env.RAZORPAY_TEST_KEY_SECRET, `${vP.ro.id}|${vP.pid}`) });
+check(emails.length === before + 1 && r.body.delivery.complete === false && r.body.delivery.downloads[0].download_url === bpTok, "retry while file still missing: same Blueprint link, no extra email");
+// File restored -> retry delivers the Kit, keeps the Blueprint link, sends the complete email once
+await sql`insert into storage.objects (bucket_id, name) values ('pxd-products', ${KIT_PATH})`;
+r = await call({ action: "verify", razorpay_order_id: vP.ro.id, razorpay_payment_id: vP.pid, razorpay_signature: await hmac(env.RAZORPAY_TEST_KEY_SECRET, `${vP.ro.id}|${vP.pid}`) });
+const dP2 = r.body.delivery;
+check(dP2.complete === true && dP2.downloads.length === 2 && dP2.downloads[0].download_url === bpTok && dP2.downloads[1].slug === KIT && dP2.pending.length === 0, "retry after the file is back: Kit delivered, Blueprint link kept, complete=true");
+const [oP2] = await sql`select email_status from pxs_orders where id = ${sP.order_id}`;
+check(emails.length === before + 2 && oP2.email_status === "sent" && emails[before + 1].text.includes(dP2.downloads[1].download_url) && !/Still being prepared/.test(emails[before + 1].text), "complete email sent once with both links; status sent");
+await hook({ event: "payment.captured", payload: { payment: { entity: rz.payments.get(vP.pid) } } }, env.RAZORPAY_TEST_WEBHOOK_SECRET);
+check(emails.length === before + 2 && (await sql`select count(*)::int n from pxs_downloads where order_id = ${sP.order_id}`)[0].n === 2, "duplicate webhook after completion: no extra email or link");
+check((await sql`select fulfillment_status from pxs_order_items where order_id = ${sP.order_id} and kind = 'bump'`)[0].fulfillment_status === "delivered", "Kit item now delivered");
+
+// Already-issued links are never taken away by a later file check
+await sql`delete from storage.objects where name = ${KIT_PATH}`;
+r = await call({ action: "verify", razorpay_order_id: vP.ro.id, razorpay_payment_id: vP.pid, razorpay_signature: await hmac(env.RAZORPAY_TEST_KEY_SECRET, `${vP.ro.id}|${vP.pid}`) });
+check(r.body.delivery.complete === true && r.body.delivery.downloads.length === 2, "issued Kit link kept even if the file check fails later");
+await sql`insert into storage.objects (bucket_id, name) values ('pxd-products', ${KIT_PATH})`;
+
+// Old orders (no items) still use the single-link path and report complete
+const sL = (await call({ action: "create", slug: BP, ...T, ...buyer })).body;
+const vL = await payAndVerify(sL);
+check(vL.r.body.delivery.complete === true && vL.r.body.delivery.downloads.length === 1 && !(await sql`select 1 from pxs_order_items where order_id = ${sL.order_id}`).length, "base-only order: single link, complete, no item rows");
+
 // Nothing sensitive in the logs
 const logText = logs.join("\n");
 check(logs.some((l) => l.includes("pxs_email_failed")) && ![env.GMAIL_CLIENT_SECRET, env.GMAIL_REFRESH_TOKEN, "ya29.local", buyer.email, "evil@example.com"].some((x) => logText.includes(x)), "failure logs carry codes only: no secrets, tokens or customer addresses");

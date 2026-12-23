@@ -172,9 +172,9 @@ async function signedDownloadUrl(key: string) {
 
 const GUARANTEE = "Covered by our 7-day money-back guarantee.";
 
-type DlLink = { product_name: string; download_url: string };
+type DlLink = { product_name: string; download_url: string; slug?: string; kind?: string };
 
-function deliveryEmail(o: any, links: DlLink[], expires: Date, maxDownloads: number, invoice: string | null, note: string | null) {
+function deliveryEmail(o: any, links: DlLink[], expires: Date, maxDownloads: number, invoice: string | null, note: string | null, pending: string[] = []) {
   const test = o.payment_env === "test";
   const link = links[0].download_url;
   const many = links.length > 1;
@@ -190,7 +190,8 @@ function deliveryEmail(o: any, links: DlLink[], expires: Date, maxDownloads: num
 <tr><td style="padding:8px 28px 0"><h1 style="font-size:22px;margin:12px 0 6px;color:#ffffff">Your download is ready</h1>
 <p style="margin:0 0 4px;color:#c9c3be;font-size:15px">Hi ${esc(o.customer_name)}, thank you for buying <b style="color:#fff">${esc(o.product_name)}</b>.</p></td></tr>
 <tr><td style="padding:22px 28px">${buttons}
-<p style="margin:14px 0 0;color:#a8a09a;font-size:13px">${many ? `Each private link works until ${until} and for up to ${maxDownloads} downloads.` : `This private link works until ${until} and for up to ${maxDownloads} downloads.`} Please don't share ${many ? "them" : "it"}.</p></td></tr>
+<p style="margin:14px 0 0;color:#a8a09a;font-size:13px">${many ? `Each private link works until ${until} and for up to ${maxDownloads} downloads.` : `This private link works until ${until} and for up to ${maxDownloads} downloads.`} Please don't share ${many ? "them" : "it"}.</p>
+${pending.length ? `<p style="margin:14px 0 0;color:#fbbf24;font-size:13px">Still being prepared: <b>${pending.map(esc).join(", ")}</b>. We'll email ${pending.length > 1 ? "their links" : "its link"} as soon as ${pending.length > 1 ? "they are" : "it is"} ready.</p>` : ""}</td></tr>
 <tr><td style="padding:0 28px 22px"><table role="presentation" cellpadding="0" cellspacing="0" style="font-size:13px;color:#c9c3be">
 <tr><td style="padding:2px 14px 2px 0;color:#a8a09a">Order</td><td>${esc(o.order_no)}</td></tr>
 ${invoice ? `<tr><td style="padding:2px 14px 2px 0;color:#a8a09a">Invoice</td><td>${esc(invoice)}</td></tr>` : ""}
@@ -202,38 +203,44 @@ ${esc(note ?? GUARANTEE)} Need help? Reply to this email or write to <a href="ma
   const dlText = many
     ? links.map((l) => `${l.product_name}\nDownload: ${l.download_url}`).join("\n\n") + `\n(Each link works until ${until}, up to ${maxDownloads} downloads. Please don't share them.)`
     : `Download: ${link}\n(Works until ${until}, up to ${maxDownloads} downloads. Please don't share it.)`;
-  const text = `Your download is ready\n\nHi ${o.customer_name}, thank you for buying ${o.product_name}.\n\n${dlText}\n\nOrder: ${o.order_no}${invoice ? `\nInvoice: ${invoice}` : ""}\nAmount paid: ${rupees(o.paid_paise)}${test ? "\n\nTEST ORDER: Razorpay test mode, no real money was charged." : ""}\n\n${note ?? GUARANTEE} Help: ${SUPPORT}`;
+  const pendingText = pending.length ? `\n\nStill being prepared: ${pending.join(", ")}. We'll email ${pending.length > 1 ? "their links" : "its link"} as soon as ${pending.length > 1 ? "they are" : "it is"} ready.` : "";
+  const text = `Your download is ready\n\nHi ${o.customer_name}, thank you for buying ${o.product_name}.\n\n${dlText}${pendingText}\n\nOrder: ${o.order_no}${invoice ? `\nInvoice: ${invoice}` : ""}\nAmount paid: ${rupees(o.paid_paise)}${test ? "\n\nTEST ORDER: Razorpay test mode, no real money was charged." : ""}\n\n${note ?? GUARANTEE} Help: ${SUPPORT}`;
   return { subject: `${test ? "[TEST ORDER] " : ""}Your download: ${o.product_name} (Order ${o.order_no})`, html, text };
 }
 
+/** Is this product's private file present? Supabase Storage objects are checked, R2 keys are trusted. */
+async function fileExists(productId: string) {
+  const { data, error } = await db.rpc("pxs_file_ready", { p_product_id: productId });
+  return !error && data === true;
+}
+
 /**
- * Create (or reuse) the order's private download link(s) and email them once.
- * Orders with add-ons (pxs_order_items) get one link per product that is still active; every other
- * order keeps exactly one link for its product, as before.
- * Returns null when the product isn't delivered as a private file (caller falls back to thank_you_url).
+ * Create (or reuse) the order's private download link(s) and email them.
+ *
+ * Orders with add-ons (pxs_order_items) are fulfilled item by item: an item that already has a link keeps
+ * it; an item whose file can't be served yet is marked failed and retried on the next call (verify,
+ * webhook, admin resend) without touching the items already delivered. `complete` is true only when every
+ * active item has a link. Every other order keeps exactly one link for its product, as before.
+ *
+ * Email: sent once when everything is delivered; when only some items could be delivered, an email with
+ * those links (and a "still being prepared" note) is sent and email_status is 'partial', and the full
+ * email goes out once the rest is delivered. Returns null when the order isn't paid or (old path) the
+ * product isn't delivered as a private file (caller falls back to thank_you_url).
  * force=true (admin "resend"): resets the links' expiry and download count and always emails.
  */
 async function deliver(orderId: string, force = false) {
   const { data: o } = await db.from("pxs_orders").select("*").eq("id", orderId).maybeSingle();
   if (!o || o.status !== "paid") return null;
-  const { data: items } = await db.from("pxs_order_items").select("product_id, product_name, kind, status").eq("order_id", o.id);
+  const { data: items } = await db.from("pxs_order_items")
+    .select("id, product_id, product_name, kind, status, fulfillment_status, delivery_attempts").eq("order_id", o.id);
   const itemized = Array.isArray(items) && items.length > 0;
-  const productIds: string[] = itemized
-    ? items!.filter((i: any) => i.status === "active").sort((a: any, b: any) => (a.kind === "main" ? -1 : 1) - (b.kind === "main" ? -1 : 1)).map((i: any) => i.product_id)
-    : [o.product_id];
-
-  const sel = "id, name, file_key, download_limit, download_days, download_page, delivery_note";
-  const products: any[] = [];
-  for (const pid of productIds) {
-    const { data: p } = await db.from("pxs_products").select(sel).eq("id", pid).maybeSingle();
-    if (p && fileReady(await productFile(p))) products.push(p);
-  }
-  if (!products.length) return null;
-  const main = products[0];
+  const sel = "id, slug, name, file_key, download_limit, download_days, download_page, delivery_note";
 
   const links: DlLink[] = [];
-  let first: any = null;
-  for (const p of products) {
+  const pending: string[] = [];
+  let first: any = null, main: any = null;
+
+  async function issueLink(p: any) {
     const expires = new Date(Date.now() + (p.download_days || 7) * 86400_000);
     await db.from("pxs_downloads").upsert({
       order_id: o.id, product_id: p.id, token: newToken(),
@@ -243,31 +250,70 @@ async function deliver(orderId: string, force = false) {
       await db.from("pxs_downloads").update({ download_count: 0, expires_at: expires.toISOString(), max_downloads: p.download_limit || 5 })
         .eq("order_id", o.id).eq("product_id", p.id);
     }
-    const { data: d } = await db.from("pxs_downloads").select("*").eq("order_id", o.id).eq("product_id", p.id).single();
-    links.push({ product_name: itemized ? p.name : o.product_name, download_url: `${PAY_ORIGIN}${p.download_page || "/d/"}${d.token}` });
-    if (!first) first = d;
+    const { data: d } = await db.from("pxs_downloads").select("*").eq("order_id", o.id).eq("product_id", p.id).maybeSingle();
+    return d;
   }
 
-  // Send the email once (or again when forced). The conditional update ("claim") stops the
-  // browser verify call and the Razorpay webhook from both sending it. Email failures are
-  // recorded on the order and never undo the payment or the download links.
-  let emailed = o.email_status === "sent";
+  if (!itemized) {
+    // Old path, unchanged: one link for the order's product.
+    const { data: p } = await db.from("pxs_products").select(sel).eq("id", o.product_id).maybeSingle();
+    if (!p || !fileReady(await productFile(p))) return null;
+    const d = await issueLink(p);
+    if (!d) return null;
+    links.push({ product_name: o.product_name, download_url: `${PAY_ORIGIN}${p.download_page || "/d/"}${d.token}`, slug: p.slug, kind: "main" });
+    first = d; main = p;
+  } else {
+    const active = items!.filter((i: any) => i.status === "active")
+      .sort((a: any, b: any) => (a.kind === "main" ? 0 : 1) - (b.kind === "main" ? 0 : 1));
+    for (const it of active) {
+      const { data: p } = await db.from("pxs_products").select(sel).eq("id", it.product_id).maybeSingle();
+      let d: any = null, err: string | null = null;
+      // A link that was already issued is always kept, even if the file check would fail now.
+      const { data: existing } = await db.from("pxs_downloads").select("id").eq("order_id", o.id).eq("product_id", it.product_id).maybeSingle();
+      if (!p) err = "product_missing";
+      else if (!existing && !(fileReady(await productFile(p)) && await fileExists(p.id))) err = "file_unavailable";
+      else {
+        try { d = await issueLink(p); } catch { d = null; }
+        if (!d) err = "link_not_created";
+      }
+      if (d && p) {
+        links.push({ product_name: p.name, download_url: `${PAY_ORIGIN}${p.download_page || "/d/"}${d.token}`, slug: p.slug, kind: it.kind });
+        if (!first) { first = d; main = p; }
+        if (it.fulfillment_status !== "delivered") {
+          await db.from("pxs_order_items").update({ fulfillment_status: "delivered", fulfillment_error: null, fulfilled_at: new Date().toISOString(), delivery_attempts: (it.delivery_attempts || 0) + 1 }).eq("id", it.id);
+        }
+      } else {
+        pending.push(it.product_name);
+        await db.from("pxs_order_items").update({ fulfillment_status: "failed", fulfillment_error: err, delivery_attempts: (it.delivery_attempts || 0) + 1 }).eq("id", it.id);
+        console.error(JSON.stringify({ event: "pxs_item_not_delivered", order: o.order_no, item: it.id, reason: err }));
+      }
+    }
+  }
+  const complete = pending.length === 0;
+
+  // Email. The conditional update ("claim") stops the browser verify call and the Razorpay webhook from
+  // both sending it. A partial email is upgraded to the full one once every item is delivered.
+  // Email failures are recorded on the order and never undo the payment or the download links.
+  let emailed = o.email_status === "sent" || o.email_status === "partial";
   const gmail = gmailConfig();
-  if (!gmail.configured || !gmail.senderOk) {
+  if (!links.length) {
+    // Nothing deliverable yet: no email; the next attempt will try again.
+  } else if (!gmail.configured || !gmail.senderOk) {
     const status = gmail.configured ? "failed" : "not_configured";
     if (!emailed) await db.from("pxs_orders").update({ email_status: status, email_error: gmail.configured ? "sender_not_approved" : null }).eq("id", o.id);
-  } else if (force || !emailed) {
+  } else if (force || o.email_status !== "sent") {
+    const upgradable = complete ? "email_status.is.null,email_status.in.(failed,not_configured,partial)" : "email_status.is.null,email_status.in.(failed,not_configured)";
     const { data: claimed } = await db.from("pxs_orders").update({ email_status: "sending", email_error: null })
-      .eq("id", o.id).or(force ? "id.not.is.null" : "email_status.is.null,email_status.in.(failed,not_configured)")
+      .eq("id", o.id).or(force ? "id.not.is.null" : upgradable)
       .select("id").maybeSingle();
     if (claimed) {
       const { data: tx } = await db.from("pxs_transactions").select("invoice_no").eq("order_id", o.id)
         .eq("status", "success").order("paid_at", { ascending: false }).limit(1).maybeSingle();
-      const mail = deliveryEmail(o, links, new Date(first.expires_at), first.max_downloads, tx?.invoice_no ?? null, main.delivery_note ?? null);
+      const mail = deliveryEmail(o, links, new Date(first.expires_at), first.max_downloads, tx?.invoice_no ?? null, main.delivery_note ?? null, pending);
       const sent = await sendMail({ to: o.email, ...mail, headers: { "X-PXS-Order": o.order_no } });
       if (sent.ok) {
         emailed = true;
-        await db.from("pxs_orders").update({ email_status: "sent", email_sent_at: new Date().toISOString(), email_error: null }).eq("id", o.id);
+        await db.from("pxs_orders").update({ email_status: complete ? "sent" : "partial", email_sent_at: new Date().toISOString(), email_error: complete ? null : `pending: ${pending.join(", ")}`.slice(0, 300) }).eq("id", o.id);
       } else {
         // Safe to log: an error code and attempt count only, no address, token or content.
         console.error(JSON.stringify({ event: "pxs_email_failed", order: o.order_no, code: sent.code, attempts: sent.attempts }));
@@ -276,8 +322,8 @@ async function deliver(orderId: string, force = false) {
     }
   }
   return {
-    download_url: links[0].download_url, downloads: links, emailed, email: o.email,
-    expires_at: first.expires_at, max_downloads: first.max_downloads,
+    download_url: links[0]?.download_url ?? null, downloads: links, pending, complete, emailed, email: o.email,
+    expires_at: first?.expires_at ?? null, max_downloads: first?.max_downloads ?? null,
   };
 }
 
@@ -372,6 +418,7 @@ Deno.serve(async (req) => {
       if (!UUID.test(body.order_id ?? "")) return json({ error: "Invalid order" }, 400);
       const delivery = await deliver(body.order_id, true);
       if (!delivery) return json({ error: "This order is not paid, or its product has no file in storage yet" }, 400);
+      if (!delivery.complete) return json({ ok: false, error: `Not delivered yet: ${delivery.pending.join(", ")}`, delivery }, 409);
       return json({ ok: true, delivery });
     }
 
@@ -380,9 +427,10 @@ Deno.serve(async (req) => {
       const env: Env = body.mode === "test" ? "test" : "live";
       if (env === "test") { const denied = testGate(body); if (denied) return denied; }
       const slug = clean(body.slug, 80);
-      const { data: product } = await db.from("pxs_products").select("price_paise, sales_enabled, is_active, currency").eq("slug", slug).eq("is_active", true).maybeSingle();
-      if (!product || product.currency !== "INR" || (env === "live" && product.sales_enabled === false)) return json({ offers: [] });
-      return json({ base_paise: product.price_paise, offers: (await offerQuote(slug, env)).map(publicOffer) });
+      const { data: product } = await db.from("pxs_products").select("name, price_paise, sales_enabled, is_active, currency").eq("slug", slug).eq("is_active", true).maybeSingle();
+      if (!product || product.currency !== "INR") return json({ offers: [] });
+      const open = env === "test" || product.sales_enabled !== false;
+      return json({ name: product.name, base_paise: product.price_paise, currency: "INR", sales_open: open, offers: open ? (await offerQuote(slug, env)).map(publicOffer) : [] });
     }
 
     // 1) New purchase: full price or deposit (live), or a TEST purchase
@@ -410,6 +458,9 @@ Deno.serve(async (req) => {
       // Optional add-ons (order bump). The browser sends only the offer IDs it showed, with the price it
       // showed; the server prices everything. Without add-ons the order is created exactly as before.
       const reqOffers = body.offers === undefined || body.offers === null ? [] : body.offers;
+      // The page sends the total it showed. If the base price changed since, ask the buyer to confirm again.
+      if (Array.isArray(reqOffers) && !reqOffers.length && plan === "full" && body.expected_total_paise !== undefined && body.expected_total_paise !== product.price_paise)
+        return json({ error: "The price has changed. Please review the new total and confirm again.", code: "price_changed", base_paise: product.price_paise, offers: (await offerQuote(slug, env)).map(publicOffer) }, 409);
       if (!Array.isArray(reqOffers) || reqOffers.length > MAX_OFFERS) return json({ error: "This add-on can't be added. Please reload the page." }, 400);
       if (reqOffers.length) {
         const ids = reqOffers.map((x: any) => clean(x?.id, 40));
