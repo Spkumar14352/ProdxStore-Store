@@ -121,3 +121,5 @@ The new pay page also works with the current backend, so step 3 can go first if 
 
 **Tests**
 `deno run -A tests/blueprint-integration/harness.ts`: 117 passed. `node tests/blueprint-integration/checkout-ui.mjs`: 22 passed. Screenshots are in `docs/checkout-premium/`.
+
+**Blueprint images on the pay page.** `pay/assets/blueprint-bundle-v1*.webp` are the optimised files. When the pay project is deployed without them (deploys made through the Vercel API upload only the small Kit thumbnail), `pay/vercel.json` rewrites those two paths to the same artwork, served by the Blueprint site's image optimiser (`/_next/image?url=/product/hero-bundle.webp`). Vercel serves real files before rewrites, so a deploy that includes the files uses them. The page falls back to the CSS cover if neither loads.
