@@ -13,8 +13,13 @@ const PRODUCT = { name: "The AI Business Automation Blueprint", tagline: "Practi
 const results = [];
 const ok = (c, l) => results.push((c ? "PASS " : "FAIL ") + l);
 
-async function run(viewport, { offers = [OFFER], quoteBase = 49900, create, verify, assets = true, rzp = "open" } = {}) {
+async function run(viewport, { offers = [OFFER], quoteBase = 49900, create, verify, assets = true, rzp = "open", track = null, path = "", consent = "" } = {}) {
   const b = await chromium.launch(); const page = await b.newPage({ viewport, deviceScaleFactor: 2 });
+  if (track) await page.addInitScript((t) => { window.__pxsTrack = t; }, track);
+  if (consent) await page.context().addCookies([{ name: "pxs_consent", value: consent, url: "https://pay.local/" }]);
+  let pixelLoads = 0;
+  // Stand-in for Meta's script: does nothing, so every fbq() call stays in fbq.queue for the test to read.
+  await page.route("https://connect.facebook.net/**", (r) => { pixelLoads++; return r.fulfill({ body: "", contentType: "text/javascript" }); });
   const sent = [];
   const rzpScript = rzp === "pay"
     ? "window.Razorpay=function(o){this.on=()=>{};this.open=()=>{window.__rzp=o;setTimeout(()=>o.handler({razorpay_order_id:'order_1',razorpay_payment_id:'pay_1',razorpay_signature:'sig'}),50)}};"
@@ -34,9 +39,9 @@ async function run(viewport, { offers = [OFFER], quoteBase = 49900, create, veri
     return assets && existsSync(f) ? r.fulfill({ body: readFileSync(f), contentType: "image/webp" }) : r.fulfill({ status: 404, body: "" });
   });
   await page.route("https://pay.local/checkout/**", (r) => r.fulfill({ body: html, contentType: "text/html" }));
-  await page.goto("https://pay.local/checkout/ai-business-automation-blueprint");
+  await page.goto("https://pay.local/checkout/ai-business-automation-blueprint" + path);
   await page.waitForSelector("#payBtn");
-  return { b, page, sent };
+  return { b, page, sent, pixelLoads: () => pixelLoads };
 }
 const fill = async (page) => { await page.fill("#name", "T"); await page.fill("#email", "t@example.com"); await page.check("#agree"); };
 const loaded = (page, sel) => page.$eval(sel, (i) => i.complete && i.naturalWidth > 0 && !i.hidden);
@@ -141,6 +146,79 @@ const dl = (slug, name) => ({ product_name: name, slug, download_url: `https://p
   ok(!overflow && (await page.locator("#payBtn").textContent()).includes("₹698") && tap >= 44 && fs >= 13, "mobile 375px: no horizontal scroll, ₹698, 44px+ pay button, readable text");
   await page.screenshot({ path: `${OUT}/mobile-checkout.png`, fullPage: true });
   await page.locator(".bump").screenshot({ path: `${OUT}/mobile-addon.png` });
+  await b.close();
+}
+// ---------------- Tracking: consent, events, attribution, exclusions ----------------
+const TRK = { pixelId: "TESTPIXEL", hosts: ["pay.local"] };
+const fbCalls = (page) => page.evaluate(() => (window.fbq && window.fbq.queue ? window.fbq.queue.map((a) => JSON.parse(JSON.stringify([...a]))) : []));
+const named = (calls, n) => calls.filter((c) => c[1] === n);
+const PURCHASE = { event_id: "purchase_PXS-9", value_paise: 69800, currency: "INR", contents: [{ id: "ai-business-automation-blueprint", quantity: 1, item_price_paise: 49900 }, { id: "business-communication-template-kit", quantity: 1, item_price_paise: 19900 }] };
+const paidVerify = (test) => () => ({ ok: true, order_no: "PXS-9", invoice_no: "INV-9", order_status: "paid", test_mode: test, purchase: test ? null : PURCHASE,
+  delivery: { downloads: [{ product_name: "The AI Business Automation Blueprint", slug: "ai-business-automation-blueprint", download_url: "https://pay.local/blueprint/d/a" }], pending: ["Business Communication Template Kit"], complete: false, emailed: true, email: "t@example.com" } });
+// Off by default (no pixel id in the shipped page)
+{
+  const { b, page, pixelLoads } = await run({ width: 1280, height: 900 });
+  ok(!(await page.$("#consentbar")) && pixelLoads() === 0 && (await page.$eval("#cookieLink", (e) => e.hidden)), "tracking off by default: no banner, no Meta script, no cookie link");
+  await b.close();
+}
+// On, no choice yet: banner, nothing sent; Allow -> PageView + ViewContent; add-on, checkout, purchase once
+{
+  const { b, page, sent, pixelLoads } = await run({ width: 1280, height: 900 }, { track: TRK, rzp: "pay", verify: paidVerify(false), path: "?utm_source=facebook&utm_medium=paid_social&utm_campaign=bp_dec&junk=1" });
+  ok(await page.isVisible("#consentbar") && pixelLoads() === 0, "consent banner shown; Meta script not loaded before a choice");
+  await page.click("#consentbar [data-c=granted]");
+  await page.waitForFunction(() => window.fbq && window.fbq.queue);
+  let calls = await fbCalls(page);
+  ok(pixelLoads() === 1 && calls[0][0] === "init" && calls[0][1] === "TESTPIXEL" && named(calls, "PageView").length === 1 && named(calls, "ViewContent")[0][2].value === 499 && named(calls, "ViewContent")[0][2].content_ids[0] === "ai-business-automation-blueprint", "after Allow: pixel init, PageView, ViewContent ₹499");
+  const cb = page.locator("input[id^=bump_]");
+  await cb.check(); await cb.uncheck(); await cb.check();
+  calls = await fbCalls(page);
+  const ad = named(calls, "AddOnSelected");
+  ok(ad.length === 1 && ad[0][0] === "trackCustom" && ad[0][2].value === 199 && ad[0][2].content_ids[0] === "business-communication-template-kit", "AddOnSelected: custom event once, ₹199, Kit id");
+  await fill(page); await page.click("#payBtn");
+  await page.waitForSelector(".item");
+  calls = await fbCalls(page);
+  const ic = named(calls, "InitiateCheckout"), pu = named(calls, "Purchase");
+  ok(ic.length === 1 && ic[0][2].value === 698 && ic[0][3].eventID === "ic_PXS-1" && ic[0][2].num_items === 2, "InitiateCheckout after the server priced the order: ₹698, 2 items, event id");
+  ok(pu.length === 1 && pu[0][2].value === 698 && pu[0][2].currency === "INR" && pu[0][3].eventID === "purchase_PXS-9" && pu[0][2].content_ids.join() === "ai-business-automation-blueprint,business-communication-template-kit", "Purchase from server-verified facts: ₹698, both products, event id = order");
+  await page.click("#again"); await page.waitForSelector(".item");
+  ok(named(await fbCalls(page), "Purchase").length === 1, "'Check again' does not send a second Purchase");
+  const c = sent.find((x) => x.action === "create");
+  ok(c.attribution.utm_source === "facebook" && c.attribution.utm_campaign === "bp_dec" && c.attribution.utm_medium === "paid_social" && !("junk" in c.attribution), "UTM tags from the URL sent with the order (only utm_* keys)");
+  // A reload of the same order (same browser) never repeats the Purchase
+  await page.goto("https://pay.local/checkout/ai-business-automation-blueprint");
+  await page.waitForSelector("#payBtn"); await fill(page); await page.click("#payBtn"); await page.waitForSelector(".item");
+  ok(named(await fbCalls(page), "Purchase").length === 0, "same order seen again in this browser: no duplicate Purchase");
+  const c2 = sent.filter((x) => x.action === "create").pop();
+  ok(c2.attribution.utm_source === "facebook", "UTM kept for the session when the page is opened again without tags");
+  await b.close();
+}
+// Declined: nothing loads or is sent, purchase still works
+{
+  const { b, page, pixelLoads } = await run({ width: 1280, height: 900 }, { track: TRK, rzp: "pay", verify: paidVerify(false), consent: "denied" });
+  ok(!(await page.$("#consentbar")), "declined earlier: no banner");
+  await fill(page); await page.click("#payBtn"); await page.waitForSelector(".item");
+  ok(pixelLoads() === 0 && !(await page.evaluate(() => !!window.fbq)), "declined: no Meta script, no events, purchase completes");
+  await b.close();
+}
+// Test mode: no tracking at all, even with consent
+{
+  const { b, page, pixelLoads } = await run({ width: 1280, height: 900 }, { track: TRK, rzp: "pay", verify: paidVerify(true), consent: "granted", path: "#test=k" });
+  await fill(page); await page.click("#payBtn"); await page.waitForSelector(".item");
+  ok(pixelLoads() === 0 && !(await page.evaluate(() => !!window.fbq)) && !(await page.$("#consentbar")), "test purchase: no banner, no Meta script, no events");
+  await b.close();
+}
+// Other hosts (previews): off even when an id is set
+{
+  const { b, page, pixelLoads } = await run({ width: 1280, height: 900 }, { track: { pixelId: "TESTPIXEL", hosts: ["pay.prodxstore.com"] } });
+  ok(!(await page.$("#consentbar")) && pixelLoads() === 0, "preview/other host: tracking stays off");
+  await b.close();
+}
+// Banner on mobile: readable, buttons 44px, no overflow
+{
+  const { b, page } = await run({ width: 375, height: 760 }, { track: TRK });
+  const h = await page.$eval("#consentbar [data-c=granted]", (e) => e.getBoundingClientRect().height);
+  ok(h >= 44 && !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "consent banner on mobile: 44px buttons, no overflow");
+  await page.screenshot({ path: `${OUT}/mobile-consent.png` });
   await b.close();
 }
 console.log(results.join("\n"));

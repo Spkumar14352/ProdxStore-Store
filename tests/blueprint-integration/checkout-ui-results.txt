@@ -20,4 +20,19 @@ PASS complete delivery: no 'being prepared' and no retry button
 PASS partial: Blueprint downloadable, Kit 'being prepared', not reported complete
 PASS 'Check again' re-verifies and shows the Kit once delivered
 PASS mobile 375px: no horizontal scroll, ₹698, 44px+ pay button, readable text
-22 passed, 0 failed
+PASS tracking off by default: no banner, no Meta script, no cookie link
+PASS consent banner shown; Meta script not loaded before a choice
+PASS after Allow: pixel init, PageView, ViewContent ₹499
+PASS AddOnSelected: custom event once, ₹199, Kit id
+PASS InitiateCheckout after the server priced the order: ₹698, 2 items, event id
+PASS Purchase from server-verified facts: ₹698, both products, event id = order
+PASS 'Check again' does not send a second Purchase
+PASS UTM tags from the URL sent with the order (only utm_* keys)
+PASS same order seen again in this browser: no duplicate Purchase
+PASS UTM kept for the session when the page is opened again without tags
+PASS declined earlier: no banner
+PASS declined: no Meta script, no events, purchase completes
+PASS test purchase: no banner, no Meta script, no events
+PASS preview/other host: tracking stays off
+PASS consent banner on mobile: 44px buttons, no overflow
+37 passed, 0 failed
