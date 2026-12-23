@@ -191,7 +191,12 @@ const pxsConsent = window.pxsConsent = (() => {
   const queue = []; let loaded = false;
   function load() {
     if (loaded) return; loaded = true;
-    !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,"script","https://connect.facebook.net/en_US/fbevents.js");
+    // Standard Meta loader, except that Meta's script is added even if something else already defined a
+    // queueing fbq stub (some browser extensions do), so our events are never left waiting in a queue.
+    const SRC = "https://connect.facebook.net/en_US/fbevents.js";
+    if (!window.fbq) { const n = window.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
+      if (!window._fbq) window._fbq = n; n.push = n; n.loaded = true; n.version = "2.0"; n.queue = []; }
+    if (!document.querySelector(`script[src="${SRC}"]`)) { const t = document.createElement("script"); t.async = true; t.src = SRC; document.head.appendChild(t); }
     fbq("init", TRACK.pixelId); fbq("track", "PageView");
     queue.splice(0).forEach((a) => fbq.apply(null, a));
   }

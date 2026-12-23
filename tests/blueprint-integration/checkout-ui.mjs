@@ -13,8 +13,9 @@ const PRODUCT = { name: "The AI Business Automation Blueprint", tagline: "Practi
 const results = [];
 const ok = (c, l) => results.push((c ? "PASS " : "FAIL ") + l);
 
-async function run(viewport, { offers = [OFFER], quoteBase = 49900, create, verify, assets = true, rzp = "open", track = null, path = "", consent = "" } = {}) {
+async function run(viewport, { offers = [OFFER], quoteBase = 49900, create, verify, assets = true, rzp = "open", track = null, path = "", consent = "", stub = false } = {}) {
   const b = await chromium.launch(); const page = await b.newPage({ viewport, deviceScaleFactor: 2 });
+  if (stub) await page.addInitScript(() => { const n = function (...a) { n.queue.push(a); }; n.queue = []; n.loaded = true; n.version = "2.0"; window.fbq = n; window._fbq = n; });
   if (track) await page.addInitScript((t) => { window.__pxsTrack = t; }, track);
   if (consent) await page.context().addCookies([{ name: "pxs_consent", value: consent, url: "https://pay.local/" }]);
   let pixelLoads = 0;
@@ -211,6 +212,14 @@ const paidVerify = (test) => () => ({ ok: true, order_no: "PXS-9", invoice_no: "
 {
   const { b, page, pixelLoads } = await run({ width: 1280, height: 900 }, { track: { pixelId: "TESTPIXEL", hosts: ["pay.prodxstore.com"] } });
   ok(!(await page.$("#consentbar")) && pixelLoads() === 0, "preview/other host: tracking stays off");
+  await b.close();
+}
+// An fbq stub defined by someone else (e.g. a browser extension) must not stop Meta's script loading
+{
+  const { b, page, pixelLoads } = await run({ width: 1280, height: 900 }, { track: TRK, consent: "granted", stub: true });
+  await page.waitForTimeout(300);
+  const calls = await fbCalls(page);
+  ok(pixelLoads() === 1 && calls.some((c) => c[0] === "init" && c[1] === "TESTPIXEL"), "existing fbq stub: Meta script still loaded, our init queued");
   await b.close();
 }
 // Banner on mobile: readable, buttons 44px, no overflow

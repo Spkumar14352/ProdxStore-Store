@@ -34,5 +34,6 @@ PASS declined earlier: no banner
 PASS declined: no Meta script, no events, purchase completes
 PASS test purchase: no banner, no Meta script, no events
 PASS preview/other host: tracking stays off
+PASS existing fbq stub: Meta script still loaded, our init queued
 PASS consent banner on mobile: 44px buttons, no overflow
-37 passed, 0 failed
+38 passed, 0 failed
