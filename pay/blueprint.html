@@ -35,6 +35,25 @@
   .sub{color:var(--soft);font-size:17px;max-width:520px}
   .by{color:var(--muted);font-size:14px;margin-top:6px}
   .showcase{display:flex;gap:22px;align-items:center;margin:28px 0 6px;flex-wrap:wrap}
+  .hero-shot{margin:22px 0 4px;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#120f0c;box-shadow:0 28px 60px rgba(0,0,0,.45);aspect-ratio:4/3}
+  .hero-shot img{display:block;width:100%;height:100%;object-fit:cover}
+  .hero-shot.fallback{display:none}
+  .pricebar{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:18px}
+  .pricebar .now{font-size:44px;font-weight:800;letter-spacing:-.03em;line-height:1}
+  .pricebar .once{color:var(--muted);font-size:15px}
+  .kitimg{flex:0 0 84px;width:84px;height:84px;border-radius:10px;object-fit:cover;border:1px solid var(--line);background:#0f1626;box-shadow:0 10px 22px rgba(0,0,0,.45)}
+  .tag-opt{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent-2);margin-bottom:4px}
+  .bump input:disabled{opacity:.6}
+  .bump.locked{opacity:.75}
+  .items{display:grid;gap:12px;margin:18px 0 6px;text-align:left}
+  .item{display:flex;gap:14px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--raised)}
+  .item img{flex:0 0 64px;width:64px;height:64px;border-radius:8px;object-fit:cover;background:#120f0c}
+  .item .nm{font-weight:700;font-size:15px;line-height:1.3}
+  .item .st{font-size:13px;color:var(--muted);margin-top:2px}
+  .item .pay{margin-top:8px;height:44px;line-height:44px;font-size:15px}
+  .item.wait{border-style:dashed;border-color:rgba(251,191,36,.5)}
+  .item.wait .st{color:var(--warn)}
+  .ghostbtn{display:inline-block;margin-top:12px;border:1px solid var(--line);background:transparent;color:var(--text);border-radius:12px;padding:10px 16px;font:inherit;font-size:14px;cursor:pointer;min-height:44px}
   .cover{width:168px;aspect-ratio:3/4;border-radius:10px;padding:16px 14px;display:flex;flex-direction:column;justify-content:space-between;
     background:linear-gradient(160deg,#2b2622 0%,#171513 70%);border:1px solid var(--line);box-shadow:0 24px 50px rgba(0,0,0,.5),inset 4px 0 0 var(--accent)}
   .cover small{font-size:9px;letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
@@ -93,6 +112,12 @@
   footer a{color:var(--soft)}
   @media (max-width: 860px){
     .grid{grid-template-columns:1fr;gap:30px}
+    .pricebar .now{font-size:38px}
+    .kitimg{flex-basis:60px;width:60px;height:60px}
+    .bump{padding:12px}
+    .bump label.bump-row{gap:10px}
+    .bump .bt{font-size:14px}
+    .feat li{font-size:15px}
     .wrap{padding:22px 16px 44px}
     .price .now{font-size:48px}
     .cover{width:132px}
@@ -140,6 +165,15 @@ const path = location.pathname.split("/").filter(Boolean);
 if (path[0] === "blueprint" && path[1] === "d" && path[2]) loadDownload(path[2]);
 else loadCheckout();
 
+// Product images (in /assets, versioned names). Each has a CSS fallback if the image can't load.
+const IMAGES = {
+  "ai-business-automation-blueprint": { src: "/assets/blueprint-bundle-v1.webp", srcset: "/assets/blueprint-bundle-v1-480.webp 480w, /assets/blueprint-bundle-v1.webp 960w", thumb: "/assets/blueprint-bundle-v1-480.webp" },
+  "business-communication-template-kit": { thumb: "/assets/template-kit-v1-192.webp" },
+};
+const thumbFor = (slug) => (IMAGES[slug] || {}).thumb || "";
+// onerror handlers: hide a broken image and show its CSS fallback (or nothing).
+window.pxsImgFail = (img) => { img.hidden = true; const fb = img.parentElement && img.parentElement.querySelector("[data-fallback]"); if (fb) fb.hidden = false; };
+
 const BENEFITS = [
   "87-page premium eBook (14 chapters)",
   "50 AI prompts",
@@ -156,32 +190,34 @@ async function loadCheckout() {
     [p] = await r.json();
   } catch { /* shown below */ }
   if (!p) { app.innerHTML = `<div class="center">This product is not available.</div>`; return; }
-  const open = p.sales_enabled || !!testKey;
-  // Optional add-on (order bump): shown only when the server offers one. Prices always come from the server.
-  let offers = [];
-  if (open) {
-    try { offers = (await api({ action: "offers", slug: SLUG, ...(testKey ? { mode: "test", test_key: testKey } : {}) })).offers || []; }
-    catch { offers = []; }
-  }
+  // Prices and the optional add-on come from the checkout backend (same source the payment is priced from).
+  let quote = null;
+  try { quote = await api({ action: "offers", slug: SLUG, ...(testKey ? { mode: "test", test_key: testKey } : {}) }); } catch { quote = null; }
+  let base = quote && Number.isInteger(quote.base_paise) ? quote.base_paise : p.price_paise;
+  let offers = (quote && quote.offers) || [];
+  const open = (quote && typeof quote.sales_open === "boolean" ? quote.sales_open : p.sales_enabled) || !!testKey;
   if (testKey) setPill("TEST MODE · Razorpay sandbox", true);
-  else if (!p.sales_enabled) setPill("Not on sale yet");
+  else if (!open) setPill("Not on sale yet");
+  const img = IMAGES[SLUG];
   app.innerHTML = `
   <div class="grid">
     <section>
       <div class="eyebrow">Digital product · ProdX Digital · Edition 1.0</div>
       <h1>${esc(p.name)}</h1>
       <p class="sub">${esc(p.tagline || "")}</p>
-      <div class="showcase">
-        <div class="cover" role="img" aria-label="The AI Business Automation Blueprint, Edition 1.0">
-          <small>ProdX Digital</small>
-          <div><div class="bar"></div><div class="ct">The AI Business <em>Automation</em> Blueprint</div></div>
-          <small>Edition 1.0</small>
-        </div>
-        <div>
-          <div class="price"><span class="now">${rupees(p.price_paise)}</span></div>
-          <div class="price"><span class="once">One-time payment · INR</span></div>
+      <div class="hero-shot">
+        <img src="${img.src}" srcset="${img.srcset}" sizes="(max-width: 860px) 92vw, 560px" width="960" height="720"
+          alt="The AI Business Automation Blueprint: eBook cover, sample pages, 50 AI prompts, 20 workflow guides, 10 agent templates and 10 n8n starters"
+          fetchpriority="high" decoding="async" onerror="pxsImgFail(this)">
+        <div class="showcase" data-fallback hidden style="margin:0;padding:22px">
+          <div class="cover" role="img" aria-label="The AI Business Automation Blueprint, Edition 1.0">
+            <small>ProdX Digital</small>
+            <div><div class="bar"></div><div class="ct">The AI Business <em>Automation</em> Blueprint</div></div>
+            <small>Edition 1.0</small>
+          </div>
         </div>
       </div>
+      <div class="pricebar"><span class="now" id="basePrice">${rupees(base)}</span><span class="once">One-time payment · INR</span></div>
       <ul class="feat">${BENEFITS.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>
     </section>
     <aside class="card" aria-labelledby="buyTitle">
@@ -194,7 +230,7 @@ async function loadCheckout() {
         <div id="bumpBox"></div>
         <label class="consent"><input id="agree" type="checkbox" required />
           <span>I agree to the <a href="${SITE}/terms" target="_blank" rel="noopener">Terms</a> and the <a href="${SITE}/refund-policy" target="_blank" rel="noopener">Refund policy</a>.</span></label>
-        <button class="pay" id="payBtn" type="submit" ${open ? "" : "disabled"}>${open ? `Pay ${rupees(p.price_paise)} securely` : "Not on sale yet"}</button>
+        <button class="pay" id="payBtn" type="submit" ${open ? "" : "disabled"}>${open ? `Pay ${rupees(base)} securely` : "Not on sale yet"}</button>
         <div class="err" id="err" role="alert"></div>
       </form>
       ${open ? "" : `<p class="note">Checkout opens at launch. The product isn't on sale yet.</p>`}
@@ -202,22 +238,29 @@ async function loadCheckout() {
     </aside>
   </div>`;
   if (!open) return;
-  const base = p.price_paise;
   const selected = () => offers.filter((o) => { const c = document.getElementById("bump_" + o.id); return c && c.checked; });
   const total = () => base + selected().reduce((t, o) => t + o.price_paise, 0);
+  function lockOffers(locked) {
+    offers.forEach((o) => { const c = document.getElementById("bump_" + o.id); if (c) c.disabled = locked; });
+    document.querySelectorAll(".bump").forEach((el) => el.classList.toggle("locked", locked));
+  }
   function renderBump() {
     const box = $("#bumpBox");
+    $("#basePrice").textContent = rupees(base);
     if (!offers.length) { box.innerHTML = ""; $("#payBtn").textContent = `Pay ${rupees(base)} securely`; return; }
     box.innerHTML = offers.map((o) => `
       <div class="bump">
         <label class="bump-row" for="bump_${esc(o.id)}">
           <input type="checkbox" id="bump_${esc(o.id)}" aria-describedby="bumpd_${esc(o.id)}" />
-          <span class="kitcover" aria-hidden="true">
-            <small>ProdX Digital</small>
-            <span><span class="kb" style="display:block"></span><span class="kt">Business <em>Communication</em> Template Kit</span></span>
-            <span class="kf"><span>PDF</span><span>DOCX</span><span>TXT</span></span>
+          <span style="position:relative;flex:0 0 auto">
+            <img class="kitimg" src="/assets/template-kit-v1-192.webp" width="84" height="84" alt="" decoding="async" onerror="pxsImgFail(this)">
+            <span class="kitcover" data-fallback hidden aria-hidden="true">
+              <small>ProdX Digital</small>
+              <span><span class="kb" style="display:block"></span><span class="kt">Business <em>Communication</em> Template Kit</span></span>
+              <span class="kf"><span>PDF</span><span>DOCX</span><span>TXT</span></span>
+            </span>
           </span>
-          <span><span class="bt">${esc(o.title)}</span><span class="bd" id="bumpd_${esc(o.id)}">${esc(o.description || "")}</span></span>
+          <span><span class="tag-opt">Optional add-on</span><span class="bt" style="display:block">${esc(o.title)}</span><span class="bd" id="bumpd_${esc(o.id)}">${esc(o.description || "")}</span></span>
         </label>
       </div>`).join("") + `
       <div class="summary" aria-live="polite" id="summary"></div>`;
@@ -239,21 +282,27 @@ async function loadCheckout() {
     const name = $("#name").value.trim(), email = $("#email").value.trim(), phone = $("#phone").value.trim();
     if (!name || !/^\S+@\S+\.\S+$/.test(email)) { err.textContent = "Please enter your name and a valid email."; return; }
     if (!$("#agree").checked) { err.textContent = "Please accept the Terms and Refund policy."; return; }
-    const btn = $("#payBtn"); const label = btn.textContent; btn.disabled = true; btn.textContent = "Opening payment…";
+    const btn = $("#payBtn"); btn.disabled = true; btn.textContent = "Opening payment…";
+    // Freeze the selection: what is sent now is what will be charged.
+    lockOffers(true);
+    const sel = selected(), shownTotal = total();
+    const unlock = () => { lockOffers(false); btn.disabled = false; updateTotalLabel(); };
+    const updateTotalLabel = () => { btn.textContent = `Pay ${rupees(total())} securely`; };
     try {
-      // Only the product slug and any add-on the buyer ticked are sent (with the price shown, so the
-      // server can refuse a stale quote). Price, keys and files are decided by the server.
-      const sel = selected();
-      const s = await api({ action: "create", slug: SLUG, name, email, phone,
-        ...(sel.length ? { offers: sel.map((o) => ({ id: o.id, price_paise: o.price_paise })), expected_total_paise: total() } : {}),
+      // Only the product slug, any add-on the buyer ticked and the total they saw are sent. The server prices
+      // everything and refuses a total that no longer matches (stale price).
+      const s = await api({ action: "create", slug: SLUG, name, email, phone, expected_total_paise: shownTotal,
+        ...(sel.length ? { offers: sel.map((o) => ({ id: o.id, price_paise: o.price_paise })) } : {}),
         ...(testKey ? { mode: "test", test_key: testKey } : {}) });
-      openRazorpay(s, () => { btn.disabled = false; btn.textContent = label; err.textContent = "Payment cancelled. You have not been charged."; });
+      if (s.amount !== shownTotal) { unlock(); err.textContent = "The amount didn't match what was shown. Please reload the page."; return; }
+      openRazorpay(s, () => { unlock(); err.textContent = "Payment cancelled. You have not been charged."; });
     } catch (x) {
-      btn.disabled = false;
+      lockOffers(false); btn.disabled = false;
       if (x.status === 409 && x.data && Array.isArray(x.data.offers)) {
-        // The add-on changed or is gone: show the current offer, un-ticked, and ask the buyer to confirm again.
+        // Price or add-on changed: show the current prices, add-on un-ticked, and ask the buyer to confirm again.
+        if (Number.isInteger(x.data.base_paise)) base = x.data.base_paise;
         offers = x.data.offers; renderBump();
-      } else btn.textContent = label;
+      } else updateTotalLabel();
       err.textContent = x.message;
     }
   });
@@ -267,7 +316,7 @@ function openRazorpay(s, onClose) {
     modal: { ondismiss: onClose },
     handler: async (resp) => {
       app.innerHTML = `<div class="center">Confirming your payment…</div>`;
-      try { showDone(await api({ action: "verify", ...resp })); }
+      try { showDone(await api({ action: "verify", ...resp }), resp); }
       catch (e) {
         app.innerHTML = `<div class="card narrow"><div class="big">⏳</div><h2>Payment received</h2>
           <p>We're confirming it with the bank. If it is confirmed you'll get your download link by email. Questions? ${SUPPORT}</p>
@@ -279,22 +328,33 @@ function openRazorpay(s, onClose) {
   rzp.open();
 }
 
-function showDone(r) {
+function showDone(r, resp) {
   const testLine = r.test_mode ? `<div class="testbox" role="note"><b>Test order.</b> Razorpay sandbox, no real money was charged.</div>` : "";
   if (r.pending) {
     app.innerHTML = `<div class="card narrow">${testLine}<div class="big">⏳</div><h2>Payment received</h2><p>${esc(r.message)}</p></div>`;
     return;
   }
   const d = r.delivery;
-  if (d && d.download_url) {
+  if (d && ((d.downloads && d.downloads.length) || (d.pending && d.pending.length))) {
+    const links = d.downloads || [], waiting = d.pending || [], complete = d.complete !== false && !waiting.length;
+    const card = (x) => `<div class="item"><img src="${esc(thumbFor(x.slug))}" width="64" height="64" alt="" onerror="this.style.visibility='hidden'">
+      <div style="flex:1;min-width:0"><div class="nm">${esc(x.product_name)}</div><div class="st">Ready to download</div>
+      <a class="pay" href="${esc(x.download_url)}" aria-label="Download ${esc(x.product_name)}">Download</a></div></div>`;
+    const wait = (n) => `<div class="item wait"><span style="flex:0 0 64px;height:64px;display:grid;place-items:center;font-size:28px" aria-hidden="true">⏳</span>
+      <div style="flex:1;min-width:0"><div class="nm">${esc(n)}</div><div class="st">Being prepared. We'll email its link as soon as it's ready.</div></div></div>`;
     app.innerHTML = `<div class="card narrow">${testLine}
       <div class="big">✅</div><h2>Payment successful</h2>
       <p>Order <b>${esc(r.order_no)}</b> · Invoice <span class="inv">${esc(r.invoice_no)}</span></p>
-      ${d.downloads && d.downloads.length > 1
-        ? `<div class="dl-list">${d.downloads.map((x) => `<div><div class="dl-name">${esc(x.product_name)}</div><a class="pay" href="${esc(x.download_url)}">Download</a></div>`).join("")}</div>
-           <p class="note">${d.emailed ? `We've also emailed these links to <b>${esc(d.email)}</b>. ` : ""}Each works until ${esc(longDate(d.expires_at))}, for up to ${esc(d.max_downloads)} downloads. Please keep them private.</p></div>`
-        : `<a class="pay" href="${esc(d.download_url)}">Download your files</a>
-      <p class="note">${d.emailed ? `We've also emailed this link to <b>${esc(d.email)}</b>. ` : ""}It works until ${esc(longDate(d.expires_at))}, for up to ${esc(d.max_downloads)} downloads. Please keep it private.</p></div>`}`;
+      <div class="items" role="list">${links.map(card).join("")}${waiting.map(wait).join("")}</div>
+      ${!complete ? `<p class="note" role="status">${links.length ? "Some of your downloads are still being prepared." : "Your downloads are being prepared."} You don't need to pay again.</p>
+        ${resp ? `<button class="ghostbtn" id="again">Check again</button>` : ""}` : ""}
+      <p class="note">${d.emailed ? `We've also emailed ${links.length > 1 ? "these links" : "this link"} to <b>${esc(d.email)}</b>. ` : ""}${d.expires_at ? `${links.length > 1 ? "Each link works" : "It works"} until ${esc(longDate(d.expires_at))}, for up to ${esc(d.max_downloads)} downloads. ` : ""}Please keep ${links.length > 1 ? "them" : "it"} private.</p></div>`;
+    const again = $("#again");
+    if (again) again.onclick = async () => {
+      again.disabled = true; again.textContent = "Checking…";
+      try { showDone(await api({ action: "verify", ...resp }), resp); }
+      catch { again.disabled = false; again.textContent = "Check again"; }
+    };
     return;
   }
   app.innerHTML = `<div class="card narrow">${testLine}<div class="big">✅</div><h2>Payment successful</h2>

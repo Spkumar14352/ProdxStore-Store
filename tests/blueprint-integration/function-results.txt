@@ -99,6 +99,21 @@ PASS Kit alone: live checkout refused
 PASS anon cannot read offers, order items or refunds
 PASS HQ (admin) sees no TEST order items
 PASS anon cannot call the quote or refund functions
+PASS quote: name, base price, currency and add-on from the backend
+PASS quote (live, Blueprint off in this run): sales closed, no add-on
+PASS stale base price refused (409), current ₹499 returned, no order
+PASS matching base total accepted (₹499)
+PASS Kit file missing: Blueprint delivered, Kit pending, complete=false
+PASS item status: Blueprint delivered, Kit failed (file_unavailable)
+PASS no Kit link issued for a missing file
+PASS partial email: Blueprint link + 'still being prepared' note; status partial
+PASS retry while file still missing: same Blueprint link, no extra email
+PASS retry after the file is back: Kit delivered, Blueprint link kept, complete=true
+PASS complete email sent once with both links; status sent
+PASS duplicate webhook after completion: no extra email or link
+PASS Kit item now delivered
+PASS issued Kit link kept even if the file check fails later
+PASS base-only order: single link, complete, no item rows
 PASS failure logs carry codes only: no secrets, tokens or customer addresses
 
-102 passed, 0 failed
+117 passed, 0 failed

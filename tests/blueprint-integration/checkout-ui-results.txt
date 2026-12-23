@@ -1,12 +1,23 @@
-PASS desktop: add-on shown, not ticked by default
-PASS desktop: total ₹499 before ticking
-PASS desktop: brief copy shown
+PASS desktop: Blueprint bundle and Template Kit images load
+PASS desktop: CSS fallbacks stay hidden when images load
+PASS hero image has alt text; add-on image is decorative (label carries the text)
+PASS add-on shown, not ticked by default
+PASS add-on labelled optional
+PASS ₹499 before ticking (price from backend)
 PASS keyboard Space ticks it: total ₹698
 PASS price change announced (aria-live)
-PASS amount shown once per line, INR total once
-PASS untick: back to ₹499
 PASS sends only offer id, shown price and shown total
-PASS unticked: no add-on sent (₹499 order)
+PASS add-on locked while the payment window is open
+PASS payment cancelled: unlocked, still ₹698, 'not charged' message
+PASS unticked: no add-on sent, shown total ₹499 sent
+PASS base price shown from the backend quote
+PASS images missing: CSS cover fallbacks shown
 PASS offer off: no add-on, button unchanged
-PASS stale price: payment not opened, add-on un-ticked with the new price
-PASS mobile 375px: fits, no horizontal scroll, ₹698
+PASS stale add-on price: no payment, add-on un-ticked and unlocked with the new price
+PASS stale base price: new ₹549 shown, payment not opened
+PASS success: two products with thumbnails and separate download buttons
+PASS complete delivery: no 'being prepared' and no retry button
+PASS partial: Blueprint downloadable, Kit 'being prepared', not reported complete
+PASS 'Check again' re-verifies and shows the Kit once delivered
+PASS mobile 375px: no horizontal scroll, ₹698, 44px+ pay button, readable text
+22 passed, 0 failed
