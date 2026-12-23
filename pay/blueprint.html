@@ -168,7 +168,7 @@ else loadCheckout();
 // Product images (in /assets, versioned names). Each has a CSS fallback if the image can't load.
 const IMAGES = {
   "ai-business-automation-blueprint": { src: "/assets/blueprint-bundle-v1.webp", srcset: "/assets/blueprint-bundle-v1-480.webp 480w, /assets/blueprint-bundle-v1.webp 960w", thumb: "/assets/blueprint-bundle-v1-480.webp" },
-  "business-communication-template-kit": { src: "/assets/template-kit-v1.webp", thumb: "/assets/template-kit-v1-192.webp" },
+  "business-communication-template-kit": { thumb: "/assets/template-kit-v1-192.webp" },
 };
 const thumbFor = (slug) => (IMAGES[slug] || {}).thumb || "";
 // onerror handlers: hide a broken image and show its CSS fallback (or nothing).
