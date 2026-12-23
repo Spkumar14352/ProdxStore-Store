@@ -546,6 +546,38 @@ check(hqItems === 0, "HQ (admin) sees no TEST order items");
 let anonRpc = false; await sql`set role anon`; try { await sql`select * from pxs_offer_quote(${BP}, 'test')`; anonRpc = true; } catch { /* refused */ } try { await sql`select pxs_apply_item_refund('x','y',1,'test')`; anonRpc = true; } catch { /* refused */ } await sql`reset role`;
 check(!anonRpc, "anon cannot call the quote or refund functions");
 
+// ---------------------------------------------------------------- Attribution and Purchase facts (23 Dec)
+{
+  const att = { utm_source: "facebook", utm_medium: "paid_social", utm_campaign: "bp_launch<script>", utm_content: "ad1", utm_term: "x".repeat(300), fbclid: "IwAR123", evil: "1" };
+  const sA = (await call({ action: "create", slug: BP, ...T, ...buyer, attribution: att, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 })).body;
+  const nA = rz.orders.get(sA.razorpay_order_id).notes;
+  check(nA.utm_source === "facebook" && nA.utm_medium === "paid_social" && nA.utm_campaign === "bp_launchscript" && nA.utm_content === "ad1" && nA.utm_term.length === 100 && !("fbclid" in nA) && !("evil" in nA) && nA.order_no === sA.order_no && Object.keys(nA).length <= 15,
+    "UTM saved in Razorpay notes: sanitised, capped, only utm_* keys");
+  const vA = await payAndVerify(sA);
+  check(vA.r.body.order_status === "paid" && vA.r.body.test_mode === true && vA.r.body.purchase === null, "test purchase: no Purchase facts returned (excluded from tracking)");
+  const sN = (await call({ action: "create", slug: BP, ...T, ...buyer, attribution: "nope", expected_total_paise: 49900 })).body;
+  check(!Object.keys(rz.orders.get(sN.razorpay_order_id).notes).some((k) => k.startsWith("utm_")), "bad attribution value ignored, order still created");
+
+  // Live (keys from the live secrets): Purchase facts only after the payment is verified and the order is paid
+  await sql`update pxs_products set sales_enabled = true where slug = ${BP}`;
+  await sql`update pxs_offers set live_enabled = true where code = 'blueprint-template-kit-bump'`;
+  const liveVerify = async (s: any, pid: string) => { const ro = rz.orders.get(s.razorpay_order_id); pay(pid, ro); return (await call({ action: "verify", razorpay_order_id: ro.id, razorpay_payment_id: pid, razorpay_signature: await hmac(env.RAZORPAY_KEY_SECRET, `${ro.id}|${pid}`) })).body; };
+  const sL = (await call({ action: "create", slug: BP, ...buyer, attribution: { utm_source: "instagram" }, offers: [{ id: OFFER, price_paise: 19900 }], expected_total_paise: 69800 })).body;
+  check(sL.amount === 69800 && rz.orders.get(sL.razorpay_order_id).notes.utm_source === "instagram", "live ₹698 order carries utm_source");
+  const badSig = await call({ action: "verify", razorpay_order_id: sL.razorpay_order_id, razorpay_payment_id: "pay_LX", razorpay_signature: "00" });
+  check(badSig.status === 400 && !badSig.body.purchase, "unverified payment: refused, no Purchase facts");
+  const vL = await liveVerify(sL, "pay_LIVE698");
+  const ids = (vL.purchase?.contents ?? []).map((c: any) => c.id).sort().join();
+  check(vL.order_status === "paid" && vL.test_mode === false && vL.purchase?.event_id === `purchase_${sL.order_no}` && vL.purchase.value_paise === 69800 && vL.purchase.currency === "INR" && ids === [BP, KIT].sort().join(), "live ₹698: Purchase facts (value 69800, Blueprint + Kit, event id = order no)");
+  const vL2 = (await call({ action: "verify", razorpay_order_id: sL.razorpay_order_id, razorpay_payment_id: "pay_LIVE698", razorpay_signature: await hmac(env.RAZORPAY_KEY_SECRET, `${sL.razorpay_order_id}|pay_LIVE698`) })).body;
+  check(vL2.purchase?.event_id === vL.purchase.event_id && vL2.already_recorded === true, "repeat verify: same Purchase event id (deduplicated)");
+  const sB = (await call({ action: "create", slug: BP, ...buyer, expected_total_paise: 49900 })).body;
+  const vB = await liveVerify(sB, "pay_LIVE499");
+  check(vB.purchase?.value_paise === 49900 && vB.purchase.contents.length === 1 && vB.purchase.contents[0].id === BP, "live ₹499: Purchase facts (value 49900, Blueprint only)");
+  await sql`update pxs_offers set live_enabled = false where code = 'blueprint-template-kit-bump'`;
+  await sql`update pxs_products set sales_enabled = false where slug = ${BP}`;
+}
+
 // ---------------------------------------------------------------- Checkout reliability (23 Dec)
 // Backend quote: name, base price and add-ons come from the server
 r = await call({ action: "offers", slug: BP, ...T });

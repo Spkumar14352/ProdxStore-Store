@@ -58,6 +58,19 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
 const clean = (v: unknown, max = 120) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+// Campaign parameters the buyer arrived with (utm_*). Only these keys, short printable values; stored in the
+// Razorpay order notes (which HQ reads as the sale's source). Nothing here affects price or delivery.
+const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const;
+function attribution(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!v || typeof v !== "object") return out;
+  for (const k of UTM_KEYS) {
+    const raw = (v as Record<string, unknown>)[k];
+    const val = typeof raw === "string" ? raw.replace(/[^\w .:/@+\-]/g, "").trim().slice(0, 100) : "";
+    if (val) out[k] = val;
+  }
+  return out;
+}
 const UUID = /^[0-9a-f-]{36}$/i;
 const TOKEN = /^[0-9a-f]{48}$/;
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -106,7 +119,7 @@ async function rzp(path: string, init: RequestInit = {}, env: Env = "live") {
   return data;
 }
 
-async function startPayment(order: any, amount: number, kind: string, product: any) {
+async function startPayment(order: any, amount: number, kind: string, product: any, utm: Record<string, string> = {}) {
   const env: Env = order.payment_env === "test" ? "test" : "live";
   const rOrder = await rzp("/orders", {
     method: "POST",
@@ -115,6 +128,7 @@ async function startPayment(order: any, amount: number, kind: string, product: a
       notes: {
         source: "prodxstore", order_no: order.order_no, kind, product: order.product_name,
         ...(product?.product_code ? { product_code: product.product_code } : {}), ...(env === "test" ? { env } : {}),
+        ...utm,
       },
     }),
   }, env);
@@ -486,7 +500,7 @@ Deno.serve(async (req) => {
         }
         const bumped = Array.isArray(rows) ? rows[0] : rows;
         if (!bumped || bumped.total_paise !== total) throw new Error("order total mismatch");
-        return json(await startPayment(bumped, bumped.total_paise, "full", product));
+        return json(await startPayment(bumped, bumped.total_paise, "full", product, attribution(body.attribution)));
       }
 
       const { data: order, error } = await db.from("pxs_orders").insert({
@@ -497,7 +511,7 @@ Deno.serve(async (req) => {
       }).select().single();
       if (error) throw error;
       const amount = plan === "deposit" ? product.deposit_paise : product.price_paise;
-      return json(await startPayment(order, amount, plan, product));
+      return json(await startPayment(order, amount, plan, product, attribution(body.attribution)));
     }
 
     // 2) Look up an order (for the "pay balance" page)
@@ -565,8 +579,23 @@ Deno.serve(async (req) => {
       if (order?.status === "paid") {
         try { delivery = await deliver(final!.order_id); } catch (e) { console.error("deliver", e); }
       }
+      // Facts for the browser's Purchase conversion: only for live orders that are fully paid, after the
+      // payment was verified above. The browser dedupes by order number (event id), so repeats are harmless.
+      let purchase = null;
+      if (env === "live" && order?.status === "paid" && final) {
+        const { data: items } = await db.from("pxs_order_items").select("product_id, price_paise, status").eq("order_id", final.order_id);
+        const ids = (items?.length ? items.filter((i: any) => i.status === "active").map((i: any) => i.product_id) : [final.product_id]);
+        const { data: prods } = await db.from("pxs_products").select("id, slug").in("id", ids);
+        const slug = (id: string) => prods?.find((p: any) => p.id === id)?.slug ?? id;
+        purchase = {
+          event_id: `purchase_${order.order_no}`, value_paise: order.paid_paise, currency: "INR",
+          contents: items?.length
+            ? items.filter((i: any) => i.status === "active").map((i: any) => ({ id: slug(i.product_id), quantity: 1, item_price_paise: i.price_paise }))
+            : [{ id: slug(final.product_id), quantity: 1, item_price_paise: order.paid_paise }],
+        };
+      }
       return json({
-        ok: true, invoice_no: final?.invoice_no, order_no: order?.order_no, order_id: final?.order_id,
+        ok: true, invoice_no: final?.invoice_no, order_no: order?.order_no, order_id: final?.order_id, purchase,
         order_status: order?.status, balance_paise: order ? Math.max(order.total_paise - order.paid_paise, 0) : 0,
         thank_you_url: order?.status === "paid" && !delivery ? product?.thank_you_url ?? null : null,
         delivery, already_recorded: !tx, test_mode: env === "test",

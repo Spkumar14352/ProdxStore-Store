@@ -99,6 +99,14 @@ PASS Kit alone: live checkout refused
 PASS anon cannot read offers, order items or refunds
 PASS HQ (admin) sees no TEST order items
 PASS anon cannot call the quote or refund functions
+PASS UTM saved in Razorpay notes: sanitised, capped, only utm_* keys
+PASS test purchase: no Purchase facts returned (excluded from tracking)
+PASS bad attribution value ignored, order still created
+PASS live ₹698 order carries utm_source
+PASS unverified payment: refused, no Purchase facts
+PASS live ₹698: Purchase facts (value 69800, Blueprint + Kit, event id = order no)
+PASS repeat verify: same Purchase event id (deduplicated)
+PASS live ₹499: Purchase facts (value 49900, Blueprint only)
 PASS quote: name, base price, currency and add-on from the backend
 PASS quote (live, Blueprint off in this run): sales closed, no add-on
 PASS stale base price refused (409), current ₹499 returned, no order
@@ -116,4 +124,4 @@ PASS issued Kit link kept even if the file check fails later
 PASS base-only order: single link, complete, no item rows
 PASS failure logs carry codes only: no secrets, tokens or customer addresses
 
-117 passed, 0 failed
+125 passed, 0 failed

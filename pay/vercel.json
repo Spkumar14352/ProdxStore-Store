@@ -1,5 +1,7 @@
 {
   "rewrites": [
+    { "source": "/assets/blueprint-bundle-v1.webp", "destination": "https://ai-business-automation.prodxstore.com/_next/image?url=%2Fproduct%2Fhero-bundle.webp&w=1080&q=75" },
+    { "source": "/assets/blueprint-bundle-v1-480.webp", "destination": "https://ai-business-automation.prodxstore.com/_next/image?url=%2Fproduct%2Fhero-bundle.webp&w=640&q=75" },
     { "source": "/checkout/ai-business-automation-blueprint", "destination": "/blueprint.html" },
     { "source": "/blueprint/d/:token", "destination": "/blueprint.html" },
     { "source": "/checkout/:slug", "destination": "/index.html" },
