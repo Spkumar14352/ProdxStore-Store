@@ -100,3 +100,24 @@ The `pay/blueprint.html` change must also be deployed to production `pay.prodxst
 - no add-on when the offer is off.
 
 These are local, simulated runs. The real Razorpay TEST purchases are listed separately in the PR.
+
+## Checkout enhancements (23 Dec): mockups, reliability, per-item delivery
+
+**What changed**
+- Pay page: real product mockups served from `pay/assets/` (Blueprint bundle 960/480 webp, Kit 192 webp), with CSS fallbacks if an image fails. Prices come from the backend quote. The add-on is unticked by default and locked while the payment window is open. The success page shows one card per product, each with its own Download button; items not yet delivered are shown as *Being prepared*, with *Check again*.
+- Backend (`pxs-checkout`): `offers` returns `base_paise` and `sales_open`. `create` refuses a stale base price with 409 `price_changed` (the add-on check is unchanged); the server still prices everything. Delivery runs per item: a missing file marks only that item failed (`pxs_order_items.fulfillment_status`), keeps links already issued, and retries on the next verify or webhook. Email status is `partial` until every item is delivered and is never reported complete early. When the last item arrives, one complete email goes out. Admin resend returns 409 while an item is not delivered.
+- Migration `20261223_pxs_item_fulfillment.sql` (additive): delivery columns on `pxs_order_items`, a backfill from existing download rows, and `pxs_file_ready()` (service role only).
+
+**Deploy order (owner approval required for each production step)**
+1. Apply migration `20261223_pxs_item_fulfillment.sql` (additive; existing orders, files and links untouched).
+2. Deploy `pxs-checkout` from this branch.
+3. Deploy the pay page (`pay/blueprint.html`, `pay/vercel.json`, `pay/assets/*`) to production.
+The new pay page also works with the current backend, so step 3 can go first if needed. The webhook is unchanged.
+
+**Rollback**
+- Pay page: promote the previous production deployment `dpl_98qdmhye5gVstQM2Rhtx2tPiFq9E` in Vercel.
+- `pxs-checkout`: redeploy v17 (main). The migration's columns can stay; v17 ignores them.
+- Hide the add-on everywhere: `update pxs_offers set live_enabled = false where code = 'blueprint-template-kit-bump';`
+
+**Tests**
+`deno run -A tests/blueprint-integration/harness.ts`: 117 passed. `node tests/blueprint-integration/checkout-ui.mjs`: 22 passed. Screenshots are in `docs/checkout-premium/`.
