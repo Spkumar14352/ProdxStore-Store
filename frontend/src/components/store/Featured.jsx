@@ -14,7 +14,7 @@ const STYLES = [
   [`${CF}/assets/style-futuristic-D95_YPvQ.jpg`, "Futuristic"],
 ];
 
-export const Featured = () => (
+export const Featured = ({ product }) => (
   <section id="creatorflow" className="section-pad">
     <div className="mx-auto max-w-7xl overflow-hidden rounded-[2rem] border border-border bg-card">
       <div className="grid lg:grid-cols-2">
@@ -36,14 +36,14 @@ export const Featured = () => (
             ))}
           </ol>
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <a href={`${CF}/`} target="_blank" rel="noreferrer" data-testid="featured-landing-link" className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3.5 font-semibold text-primary-foreground transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-primary/90">
-              Visit CreatorFlow AI <ArrowUpRight className="h-4 w-4" />
+            <a href={product.action.url} target="_blank" rel="noreferrer" data-testid="featured-landing-link" className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3.5 font-semibold text-primary-foreground transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-primary/90">
+              {product.action.label} <ArrowUpRight className="h-4 w-4" />
             </a>
-            <a href={`${CF}/pricing`} target="_blank" rel="noreferrer" data-testid="featured-pricing-link" className="inline-flex items-center justify-center gap-2 rounded-full border border-border px-6 py-3.5 font-semibold transition-colors hover:border-primary hover:text-primary">
+            {product.pricing_url && <a href={product.pricing_url} target="_blank" rel="noreferrer" data-testid="featured-pricing-link" className="inline-flex items-center justify-center gap-2 rounded-full border border-border px-6 py-3.5 font-semibold transition-colors hover:border-primary hover:text-primary">
               See current offers
-            </a>
+            </a>}
           </div>
-          <p className="mt-4 text-sm text-muted-foreground">Start free with 50 credits · no card needed</p>
+          
         </div>
         <div className="grid grid-cols-2 content-center gap-3 bg-background/40 p-3 sm:p-5">
           <img src={`${CF}/walkthroughs/video.jpg`} alt="CreatorFlow AI Video Studio" className="col-span-2 aspect-video w-full rounded-2xl object-cover" />
@@ -58,3 +58,4 @@ export const Featured = () => (
     </div>
   </section>
 );
+

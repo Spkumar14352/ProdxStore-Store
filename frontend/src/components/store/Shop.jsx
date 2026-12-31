@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { Skeleton } from "../ui/skeleton";
 
 export const PriceTag = ({ p, size = "md" }) => (
-  <div className="flex flex-wrap items-baseline gap-x-2" data-testid={`product-price-${p.id}`}>
+  p.action && !p.action.commercial ? <span className="text-sm font-semibold text-muted-foreground" data-testid={`product-price-${p.id}`}>{p.action.label}</span> : <div className="flex flex-wrap items-baseline gap-x-2" data-testid={`product-price-${p.id}`}>
     {p.plans?.length ? <span className="text-sm text-muted-foreground">from</span> : null}
     <span className={`font-display font-bold ${size === "lg" ? "text-4xl" : "text-2xl"}`}>{money(p.price, p.currency)}</span>
     <span className="text-sm text-muted-foreground">{periodLabel(p.billing_period)}</span>
@@ -25,14 +25,14 @@ export const ProductCard = ({ p, i }) => (
       <h3 className="font-display mt-2 text-xl font-semibold leading-snug"><Link to={`/product/${p.id}`} className="hover:text-primary" data-testid={`product-card-title-${p.id}`}>{p.name}</Link></h3>
       <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-muted-foreground">{p.description}</p>
       <div className="mt-5"><PriceTag p={p} /></div>
-      {p.price_note && <p className="mt-1 text-xs text-muted-foreground">{p.price_note}</p>}
+      {p.action?.commercial && p.price_note && <p className="mt-1 text-xs text-muted-foreground">{p.price_note}</p>}
       <div className="mt-auto flex gap-2 pt-6">
         <Link to={`/product/${p.id}`} data-testid={`product-details-button-${p.id}`} className="flex-1 rounded-full border border-border px-4 py-3 text-center text-sm font-semibold transition-colors hover:border-primary hover:text-primary">
           View details
         </Link>
-        <a href={p.checkout_url || p.landing_url} target="_blank" rel="noreferrer" data-testid={`product-buy-link-${p.id}`} className="inline-flex flex-1 items-center justify-center gap-1 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90">
-          {p.status === "coming_soon" ? "Coming soon" : p.plans?.length ? "See plans" : "Buy now"} <ArrowUpRight className="h-4 w-4" />
-        </a>
+        {p.action?.url ? <a href={p.action.url} target="_blank" rel="noopener noreferrer" data-testid={`product-buy-link-${p.id}`} className="inline-flex flex-1 items-center justify-center gap-1 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90">
+          {p.action.label} <ArrowUpRight className="h-4 w-4" />
+        </a> : <span className="flex flex-1 items-center justify-center rounded-full border border-border px-4 py-3 text-center text-sm text-muted-foreground" aria-disabled="true">{p.action?.label || "Unavailable"}</span>}
       </div>
     </div>
   </Reveal>
@@ -45,10 +45,16 @@ export const Shop = ({ categories, badges = [] }) => {
   const [items, setItems] = useState(null);
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      api.get("/products", { params: { q, category: cat, badge } }).then((r) => setItems(r.data)).catch(() => setItems([]));
-    }, 250);
-    return () => clearTimeout(t);
+    let active = true;
+    let seq = 0;
+    const load = () => { if (document.visibilityState === "hidden") return; const request=++seq;
+      api.get("/products", { params: { q, category: cat, badge } }).then(r => { if(active && seq===request)setItems(r.data); }).catch(() => { if(active && seq===request)setItems([]); });
+    };
+    const t = setTimeout(load, 250);
+    const timer = setInterval(load, 60_000);
+    window.addEventListener("focus", load);
+    document.addEventListener("visibilitychange", load);
+    return () => { active=false; clearTimeout(t); clearInterval(timer); window.removeEventListener("focus",load); document.removeEventListener("visibilitychange",load); };
   }, [q, cat, badge]);
 
   const cats = useMemo(() => ["", ...categories], [categories]);
@@ -120,3 +126,4 @@ export const Shop = ({ categories, badges = [] }) => {
     </section>
   );
 };
+

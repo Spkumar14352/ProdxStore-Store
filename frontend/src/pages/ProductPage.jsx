@@ -59,7 +59,7 @@ const Details = ({ p, rating }) => (
     {p.tagline && <p className="mt-4 text-lg text-foreground">{p.tagline}</p>}
     <p className="mt-4 leading-relaxed text-muted-foreground">{p.description}</p>
     <div className="mt-6"><PriceTag p={p} size="lg" /></div>
-    {p.price_note && <p className="mt-1 text-sm text-muted-foreground">{p.price_note}</p>}
+    {p.action?.commercial && p.price_note && <p className="mt-1 text-sm text-muted-foreground">{p.price_note}</p>}
     {p.features?.length > 0 && (
       <ul className="mt-6 space-y-2">
         {p.features.map((f) => <li key={f} className="flex gap-3"><Check className="mt-1 h-4 w-4 shrink-0 text-primary" /> {f}</li>)}
@@ -74,14 +74,14 @@ const Details = ({ p, rating }) => (
       </div>
     )}
     <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-      <a href={p.checkout_url || p.landing_url} target="_blank" rel="noreferrer" data-testid="product-page-checkout-link"
+      {p.action?.url ? <a href={p.action.url} target="_blank" rel="noopener noreferrer" data-testid="product-page-checkout-link"
         className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-primary px-6 py-4 font-semibold text-primary-foreground hover:bg-primary/90">
-        {p.status === "coming_soon" ? "Coming soon — get notified" : p.plans?.length ? "See plans & checkout" : "Buy now"} <ArrowUpRight className="h-4 w-4" />
-      </a>
-      <a href={p.landing_url} target="_blank" rel="noreferrer" data-testid="product-page-landing-link"
+        {p.action.label} <ArrowUpRight className="h-4 w-4" />
+      </a> : <span className="inline-flex flex-1 items-center justify-center rounded-full border border-border px-6 py-4 text-muted-foreground" aria-disabled="true">{p.action?.label || "Unavailable"}</span>}
+      {p.action?.commercial && p.landing_url && p.landing_url !== p.action?.url && <a href={p.landing_url} target="_blank" rel="noopener noreferrer" data-testid="product-page-landing-link"
         className="inline-flex flex-1 items-center justify-center rounded-full border border-border px-6 py-4 font-semibold hover:border-primary hover:text-primary">
         Visit product page
-      </a>
+      </a>}
     </div>
     <div className="mt-6"><ShareButtons p={p} /></div>
   </div>
@@ -93,8 +93,14 @@ export default function ProductPage() {
   const [rating, setRating] = useState(null);
   useEffect(() => {
     window.scrollTo(0, 0);
-    api.get(`/products/${id}`).then((r) => setP(r.data)).catch(() => setP(null));
-    api.get(`/products/${id}/rating`).then((r) => setRating(r.data)).catch(() => setRating(null));
+    setP(undefined); setRating(null);
+    let active=true, seq=0;
+    const load=()=>{if(document.visibilityState==="hidden")return;const request=++seq;
+      api.get(`/products/${id}`).then(r=>{if(active&&seq===request)setP(r.data);}).catch(()=>{if(active&&seq===request)setP(null);});
+      api.get(`/products/${id}/rating`).then(r=>{if(active&&seq===request)setRating(r.data);}).catch(()=>{if(active&&seq===request)setRating(null);});
+    };
+    load(); const timer=setInterval(load,60_000);window.addEventListener("focus",load);document.addEventListener("visibilitychange",load);
+    return()=>{active=false;clearInterval(timer);window.removeEventListener("focus",load);document.removeEventListener("visibilitychange",load);};
   }, [id]);
   usePageMeta({
     title: p ? `${p.name} | ProdXStore` : p === null ? "Product not found | ProdXStore" : "",
@@ -126,7 +132,7 @@ export default function ProductPage() {
                 <Gallery p={p} />
                 <Details p={p} rating={rating} />
               </div>
-              {p.plans?.length > 0 && (
+              {p.action?.commercial && p.plans?.length > 0 && (
                 <section className="mt-20 border-t border-border pt-14" data-testid="product-page-plans">
                   <p className="eyebrow">Plans</p>
                   <h2 className="font-display mt-3 text-3xl font-bold tracking-tight sm:text-4xl">Compare {p.name} plans</h2>
@@ -143,4 +149,5 @@ export default function ProductPage() {
     </div>
   );
 }
+
 
