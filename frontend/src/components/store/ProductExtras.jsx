@@ -66,12 +66,17 @@ export const ProductReviews = ({ p, rating }) => {
 export const RelatedProducts = ({ p }) => {
   const [items, setItems] = useState([]);
   useEffect(() => {
-    api.get("/products").then((r) => {
-      const others = r.data.filter((x) => x.id !== p.id);
-      // Same category first, then the rest of the catalogue in shop order.
-      const ranked = [...others.filter((x) => x.category === p.category), ...others.filter((x) => x.category !== p.category)];
-      setItems(ranked.slice(0, 3));
-    }).catch(() => setItems([]));
+    let active=true,seq=0;
+    const load=()=>{if(document.visibilityState==="hidden")return;const request=++seq;
+      api.get("/products").then(r=>{
+        if(!active||seq!==request)return;
+        const others=r.data.filter(x=>x.id!==p.id);
+        const ranked=[...others.filter(x=>x.category===p.category),...others.filter(x=>x.category!==p.category)];
+        setItems(ranked.slice(0,3));
+      }).catch(()=>{if(active&&seq===request)setItems([]);});
+    };
+    load();const timer=setInterval(load,60_000);window.addEventListener("focus",load);document.addEventListener("visibilitychange",load);
+    return()=>{active=false;clearInterval(timer);window.removeEventListener("focus",load);document.removeEventListener("visibilitychange",load);};
   }, [p.id, p.category]);
   if (!items.length) return null;
   return (
@@ -84,3 +89,4 @@ export const RelatedProducts = ({ p }) => {
     </section>
   );
 };
+

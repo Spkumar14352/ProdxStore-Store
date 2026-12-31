@@ -2,6 +2,7 @@
 // It now reads and writes the shared Supabase database directly, so the site needs no backend.
 // `api.get/post` keep the same paths and response shapes the components already use.
 import { sb, CHECKOUT_BASE } from "./supabase";
+import { listingAction, publicHttps } from "./release-lifecycle.mjs";
 
 const SUPPORT_EMAIL = "prodxstoresupport@gmail.com";
 
@@ -11,7 +12,7 @@ const unique = (arr) => [...new Set(arr.filter(Boolean))];
 export const toProduct = (r) => {
   const price = (r.price_paise || 0) / 100;
   const mrp = r.mrp_paise ? r.mrp_paise / 100 : null;
-  const ownCheckout = !r.external_checkout_url && r.currency === "INR" && !r.coming_soon;
+  const action = listingAction(r, CHECKOUT_BASE);
   return {
     id: r.slug,
     uuid: r.id,
@@ -26,18 +27,19 @@ export const toProduct = (r) => {
     currency: r.currency || "INR",
     billing_period: r.billing_period || "one-time",
     price_note: r.price_note || r.gst_note || "",
-    landing_url: r.landing_url || "",
-    checkout_url: r.external_checkout_url || (ownCheckout ? `${CHECKOUT_BASE}/checkout/${r.slug}` : r.landing_url || ""),
-    pricing_url: r.pricing_url || "",
+    landing_url: publicHttps(r.landing_url) || "",
+    checkout_url: action.url || "",
+    action,
+    pricing_url: action.commercial ? publicHttps(r.pricing_url) || "" : "",
     features: r.features || [],
-    plans: r.plans || [],
+    plans: action.commercial ? (r.plans || []) : [],
     badge: r.badge || "",
     featured: !!r.featured,
     published: true,
     order: r.display_order || 0,
     status: r.coming_soon ? "coming_soon" : "published",
     whats_included: r.whats_included || [],
-    cta_text: r.cta_text || "Buy now",
+    cta_text: action.label,
     offer_badge: r.offer_badge || "",
     offer_ends_at: r.offer_ends_at || null,
     deposit: r.deposit_paise ? r.deposit_paise / 100 : null,
@@ -46,8 +48,10 @@ export const toProduct = (r) => {
 };
 
 let productsCache = null;
+let productsCachedAt = 0;
 const loadProducts = async () => {
-  if (!productsCache) {
+  if (!productsCache || Date.now() - productsCachedAt >= 30_000) {
+    productsCachedAt = Date.now();
     productsCache = sb
       .from("pxs_products")
       .select("*")
@@ -207,3 +211,4 @@ const PLACEHOLDER =
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 400'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#2a2118'/><stop offset='1' stop-color='#16130f'/></linearGradient></defs><rect width='640' height='400' fill='url(#g)'/><rect x='270' y='150' width='100' height='100' rx='26' fill='#FF850A'/><text x='320' y='222' font-family='Arial,sans-serif' font-size='64' font-weight='800' text-anchor='middle' fill='#1a1510'>P</text></svg>"
   );
 export const imgSrc = (u) => u || PLACEHOLDER;
+

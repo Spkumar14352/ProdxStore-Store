@@ -75,7 +75,7 @@ const OneTimeTable = ({ items }) => (
             <td className="p-4"><span className="font-display text-lg font-bold">{money(p.price, p.currency)}</span>{p.compare_at ? <span className="ml-2 text-muted-foreground line-through">{money(p.compare_at, p.currency)}</span> : null}</td>
             <td className="p-4 text-muted-foreground">One-time · lifetime access</td>
             <td className="p-4 text-muted-foreground">{p.features.slice(0, 2).join(" · ")}</td>
-            <td className="p-4"><a href={p.checkout_url || p.landing_url} target="_blank" rel="noreferrer" data-testid={`pricing-buy-${p.id}`} className="inline-flex items-center gap-1 rounded-full bg-primary px-4 py-2 font-semibold text-primary-foreground hover:bg-primary/90">Buy <ArrowUpRight className="h-4 w-4" /></a></td>
+            <td className="p-4"><a href={p.action.url} target="_blank" rel="noreferrer" data-testid={`pricing-buy-${p.id}`} className="inline-flex items-center gap-1 rounded-full bg-primary px-4 py-2 font-semibold text-primary-foreground hover:bg-primary/90">Buy <ArrowUpRight className="h-4 w-4" /></a></td>
           </tr>
         ))}
       </tbody>
@@ -84,8 +84,8 @@ const OneTimeTable = ({ items }) => (
 );
 
 export const Pricing = ({ products }) => {
-  const planned = products.filter((p) => p.plans?.length);
-  const oneTime = products.filter((p) => !p.plans?.length);
+  const planned = products.filter((p) => p.action?.commercial && p.plans?.length);
+  const oneTime = products.filter((p) => p.action?.commercial && !p.plans?.length);
   const tabs = [...planned.map((p) => [p.id, p.name]), ...(oneTime.length ? [["one-time", "One-time products"]] : [])];
   if (!tabs.length) return null;
   return (
@@ -109,3 +109,4 @@ export const Pricing = ({ products }) => {
     </section>
   );
 };
+
